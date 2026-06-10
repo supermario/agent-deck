@@ -1749,6 +1749,16 @@ func main() {
 	maintenanceCtx, maintenanceCancel := context.WithCancel(context.Background())
 	defer maintenanceCancel()
 
+	// Start IPC server for external commands (e.g., session select).
+	ipcProfile := session.GetEffectiveProfile(profile)
+	ipcServer := ui.NewIPCServer(ipcProfile, p, homeModel)
+	if err := ipcServer.Start(); err != nil {
+		// Non-fatal: IPC is a convenience feature; TUI works without it.
+		logging.ForComponent(logging.CompUI).Warn("ipc_server_start_failed",
+			slog.String("error", err.Error()))
+	}
+	defer ipcServer.Stop()
+
 	// #3412: fork children (every tmux poll) must not print onto the TUI's
 	// terminal through the fd 2 they inherit before exec. fd 2 is diverted
 	// before the maintenance worker starts and back on the terminal when

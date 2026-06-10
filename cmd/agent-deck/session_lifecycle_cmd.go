@@ -832,6 +832,7 @@ func handleSessionRestart(profile string, args []string) {
 	fresh := fs.Bool("fresh", false, "Start a new conversation (requires --if-stopped)")
 	envFlags := newEnvVarFlags()
 	fs.Var(envFlags, "env", "Environment variable in KEY=VALUE format for the restarted process (can be repeated)")
+	except := fs.String("except", "", "Comma-separated list of session IDs or titles to skip (use with --all)")
 
 	fs.Usage = func() {
 		fmt.Println("Usage: agent-deck session restart [id|title] [options]")
@@ -864,6 +865,7 @@ func handleSessionRestart(profile string, args []string) {
 		fmt.Println("  agent-deck session restart my-project --env API_URL=https://api.example.com")
 		fmt.Println("  agent-deck session restart my-project --env FOO=one --env BAR=two")
 		fmt.Println("  agent-deck session restart --all")
+		fmt.Println("  agent-deck session restart --all --except launcher,home")
 	}
 
 	if err := parseCLIFlags(fs, normalizeArgs(fs, args)); err != nil {
@@ -890,7 +892,14 @@ func handleSessionRestart(profile string, args []string) {
 		if handOffSelfRestartAll(out, profile, args, instances) {
 			return
 		}
-		restartAllSessions(profile, out, storage, instances, groups, envFlags.Map())
+		var exceptSet map[string]bool
+		if *except != "" {
+			exceptSet = make(map[string]bool)
+			for _, e := range strings.Split(*except, ",") {
+				exceptSet[strings.TrimSpace(e)] = true
+			}
+		}
+		restartAllSessions(profile, out, storage, instances, groups, exceptSet, envFlags.Map())
 		return
 	}
 
@@ -1036,12 +1045,21 @@ func handleSessionRestart(profile string, args []string) {
 // already held for auth, staggers boots with jitter, caps how many unverified
 // boots contend for the token at once, and stops entirely after a few
 // consecutive auth-deaths with one loud message instead of burning the fleet.
-func restartAllSessions(profile string, out *CLIOutput, storage *session.Storage, instances []*session.Instance, groups []*session.GroupData, env map[string]string) {
+//
+// exceptSet, if non-nil, skips sessions whose ID or Title matches a key.
+func restartAllSessions(profile string, out *CLIOutput, storage *session.Storage, instances []*session.Instance, groups []*session.GroupData, exceptSet map[string]bool, env map[string]string) {
 	var active []*session.Instance
 	for _, inst := range instances {
-		if inst.Exists() {
-			active = append(active, inst)
+		if !inst.Exists() {
+			continue
 		}
+		if exceptSet != nil && (exceptSet[inst.ID] || exceptSet[inst.Title]) {
+			if !out.jsonMode && !out.quietMode {
+				fmt.Printf("Skipping %s (excluded)\n", inst.Title)
+			}
+			continue
+		}
+		active = append(active, inst)
 	}
 
 	if len(active) == 0 {
@@ -1130,6 +1148,11 @@ func restartAllSessions(profile string, out *CLIOutput, storage *session.Storage
 	if sweepResult.TripMessage != "" && !out.jsonMode {
 		fmt.Fprintf(os.Stderr, "\n🔒 %s\n", sweepResult.TripMessage)
 	}
+
+	// Sync Claude app display names: for each Claude session, check if the
+	// name in the session metadata matches the agent-deck title. If not,
+	// send /rename to set it.
+	syncClaudeDisplayNames(out, active)
 
 	if out.jsonMode {
 		out.Success("", restartAllSessionsJSONPayload(len(active), sweepResult, ordered))
