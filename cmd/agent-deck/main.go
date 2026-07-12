@@ -1595,6 +1595,9 @@ func main() {
 			// fallback when MemoryMenuData has no snapshot, so the web UI
 			// reads live data from storage on each request.
 			fmt.Println("Headless mode: TUI disabled")
+			// The interactive TUI owns the desktop overlay; a headless server
+			// that also pushed would fight it on the shared "agent-deck" source.
+			server.DisableOverlayPusher()
 			// WT3-2: bind first; the link is printed only once the port
 			// is ours. A failed bind prints no link and exits non-zero.
 			// WT4-1: the link names the bound IP, not the typed host.
