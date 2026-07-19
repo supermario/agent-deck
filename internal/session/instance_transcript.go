@@ -1104,6 +1104,18 @@ func ResolveClaudeTranscriptPath(configDir, projectPath, sessionID string, addit
 	return resolveClaudeTranscriptPath(configDir, projectPath, sessionID, additionalPaths...)
 }
 
+// GetJSONLPathForInstance returns the transcript that belongs to exactly this
+// session: its own ClaudeSessionID under its own Claude config dir, never the
+// "newest .jsonl in the cwd" (which collapses co-located siblings onto
+// whichever was touched last). Used by the mobile handlers.
+//
+// Upstream's GetJSONLPath now resolves against the instance's own config dir
+// first (#2769), which is what this fork helper originally added, so it
+// delegates rather than duplicating the resolution.
+func (i *Instance) GetJSONLPathForInstance() string {
+	return i.GetJSONLPath()
+}
+
 // claudeReaderConfigDirs lists the Claude config dirs the last-response
 // readers (getClaudeLastResponse, findLatestClaudeTranscriptOnDisk) may read,
 // in order: the instance's own dir (account/conductor/group), the same

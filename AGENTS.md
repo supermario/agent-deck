@@ -157,3 +157,7 @@ A filled example: [contributing-pr-body-template.md](skills/agent-deck/reference
   changes that means the in-container run; a docs-only diff gets there on the host. It
   diffs against `BASE_REF` (default `origin/main`). In a fork, `origin` is your fork:
   `git fetch upstream main`, then `BASE_REF=upstream/main`.
+
+## Fork note (local)
+
+CRITICAL: always source .envrc before running any commands (it puts the devbox Go toolchain on PATH).
