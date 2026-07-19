@@ -885,8 +885,16 @@ func (h *Home) applyClaudeHooksDecision(install bool) {
 	} else {
 		uiLog.Info("claude_hooks_installed", slog.String("config_dir", configDir))
 	}
-	if config, err := session.LoadUserConfig(); err == nil {
-		logUsageFeedResults(session.HealUsageFeeds(config))
+	userConfig, cfgErr := session.LoadUserConfig()
+	if cfgErr == nil {
+		logUsageFeedResults(session.HealUsageFeeds(userConfig))
+	}
+	// Backfill every other known config dir (work profile, group/account
+	// overrides) so their sessions report status and session id too.
+	if installed, err := session.EnsureClaudeHooksInAllConfigDirs(userConfig); err != nil {
+		uiLog.Warn("hook_backfill_failed", slog.String("error", err.Error()))
+	} else if len(installed) > 0 {
+		uiLog.Info("claude_hooks_backfilled", slog.Any("config_dirs", installed))
 	}
 	// Start the status file watcher (once; unit tests run without workers).
 	if h.hookWatcher == nil && homeBackgroundWorkersEnabled {

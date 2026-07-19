@@ -482,6 +482,14 @@ func NewHomeWithProfileAndMode(profile string) *Home {
 		}
 		if decision.reinstall || decision.watch {
 			logUsageFeedResults(session.HealUsageFeeds(userConfig))
+			// Consent is per-user, not per-dir: backfill any other config dir
+			// (work profile, group/account override) that's missing the hooks,
+			// so its sessions report status and session id too.
+			if installed, err := session.EnsureClaudeHooksInAllConfigDirs(userConfig); err != nil {
+				uiLog.Warn("hook_backfill_failed", slog.String("error", err.Error()))
+			} else if len(installed) > 0 {
+				uiLog.Info("claude_hooks_backfilled", slog.Any("config_dirs", installed))
+			}
 		}
 		if decision.watch {
 			hookWatcher, err := session.NewStatusFileWatcher(nil)
