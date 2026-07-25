@@ -464,6 +464,7 @@ func (s *Server) Start() error {
 	if s.overlay != nil {
 		s.overlay.startPeriodicPush(s.baseCtx, 5*time.Second)
 	}
+	s.startVoiceWatcher(s.baseCtx)
 	err := s.listenAndServe()
 	s.stopRemoteStatusForward()
 	s.stopVoiceProducer()
