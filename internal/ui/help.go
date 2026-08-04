@@ -569,7 +569,7 @@ func (h *HelpOverlay) allKeySections() []helpSection {
 				{"/waiting", "In search: only waiting sessions (the slash is optional)"},
 				{"/running", "In search: only running sessions"},
 				{"/idle", "In search: only idle sessions"},
-				{groupViewKey, "Cycle view: active-on-top / populated-on-top"},
+				{groupViewKey, "Cycle view: active-on-top / populated-on-top / by last active"},
 				{timeFilterKey, "Cycle time filter: today / 3 / 7 / 30 days / all"},
 				{sortKey, "Cycle sort: manual / longest waiting / newest started / name / status (local and remote rows)"},
 			},

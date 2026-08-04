@@ -5289,6 +5289,9 @@ func (h *Home) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 		liveSort := mode == session.GroupSortAttention || mode == session.GroupSortActionable
 		sortDue := liveSort && !now.Before(h.nextSortRefresh)
 		if h.groupViewMode != session.GroupViewNormal || filterExpired || sortDue {
+			if h.groupViewMode == session.GroupViewRecentFlat {
+				h.refreshLastTurnTimestamps()
+			}
 			selectedBefore := h.captureSelectedItemIdentity()
 			h.rebuildFlatItemsPreservingSelectionAt(selectedBefore, now)
 			if sortDue {
@@ -7323,10 +7326,13 @@ func (h *Home) handleMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return h, h.fetchSelectedPreview()
 
 	case "t":
-		// Cycle list partition: normal → active-on-top → populated-on-top → normal.
+		// Cycle list partition: normal -> active-on-top -> populated-on-top -> by-last-active -> normal.
 		// Preserve the cursor's row identity across the rebuild.
 		selectedBefore := h.captureSelectedItemIdentity()
 		h.groupViewMode = session.GroupViewMode((int(h.groupViewMode) + 1) % session.GroupViewModeCount)
+		if h.groupViewMode == session.GroupViewRecentFlat {
+			h.refreshLastTurnTimestamps()
+		}
 		h.rebuildFlatItemsPreservingSelection(selectedBefore)
 		h.skipDivider(1)
 		h.syncViewport()
