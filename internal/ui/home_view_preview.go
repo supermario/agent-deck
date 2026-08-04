@@ -2286,6 +2286,26 @@ func sessionActivityTime(createdAt, lastStartedAt, lastActivityAt, lastAccessedA
 	return ts
 }
 
+// sessionSortTime returns the best "last active" timestamp for recency
+// sorting. Prefers the transcript-derived last-turn time (the same signal the
+// overlay uses) when available, falling back to the badge formula.
+//
+// Deliberately pickBadgeTime and not sessionActivityTime: the latter layers in
+// LastAccessedAt, which only moves when you attach, so a session merely peeked
+// at yesterday would outrank one that did real work an hour ago. That is the
+// exact mis-ordering this view exists to avoid.
+func (h *Home) sessionSortTime(inst *session.Instance) time.Time {
+	if ts := inst.GetLastTurnAt(); !ts.IsZero() {
+		return ts
+	}
+	var hookStatus *session.HookStatus
+	if h.hookWatcher != nil {
+		hookStatus = h.hookWatcher.GetHookStatus(inst.ID)
+	}
+	confirmedTs, confirmedObserved := inst.LastObservedActivity()
+	return pickBadgeTime(inst.CreatedAt, inst.LastStartedAt, hookStatus, inst.LastActivityAt(), confirmedTs, confirmedObserved)
+}
+
 // formatRelativeTime formats a time as a human-readable relative string using
 // the shared compact two-component formatter (see humanizeSince). Examples:
 // "just now", "45m ago", "3h 20m ago", "2d 5h ago", "5mo 1w ago".

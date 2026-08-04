@@ -4809,6 +4809,9 @@ func (h *Home) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		filterExpired := h.timeFilter != session.TimeFilterAll && !h.nextTimeFilterExpiry.IsZero() && !now.Before(h.nextTimeFilterExpiry)
 		if h.groupViewMode != session.GroupViewNormal || filterExpired {
+			if h.groupViewMode == session.GroupViewRecentFlat {
+				h.refreshLastTurnTimestamps()
+			}
 			selectedBefore := h.captureSelectedItemIdentity()
 			h.rebuildFlatItemsPreservingSelectionAt(selectedBefore, now)
 		}
@@ -6713,10 +6716,13 @@ func (h *Home) handleMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return h, h.fetchSelectedPreview()
 
 	case "t":
-		// Cycle list partition: normal → active-on-top → populated-on-top → normal.
+		// Cycle list partition: normal -> active-on-top -> populated-on-top -> by-last-active -> normal.
 		// Preserve the cursor's row identity across the rebuild.
 		selectedBefore := h.captureSelectedItemIdentity()
 		h.groupViewMode = session.GroupViewMode((int(h.groupViewMode) + 1) % session.GroupViewModeCount)
+		if h.groupViewMode == session.GroupViewRecentFlat {
+			h.refreshLastTurnTimestamps()
+		}
 		h.rebuildFlatItemsPreservingSelection(selectedBefore)
 		h.skipDivider(1)
 		h.syncViewport()

@@ -423,6 +423,17 @@ func (h *Home) rebuildFlatItemsPreservingSelectionAt(identity selectedItemIdenti
 	h.syncViewport()
 }
 
+// refreshLastTurnTimestamps updates every session's cached last-turn
+// timestamp from its Claude transcript. Called before sorting in
+// GroupViewRecentFlat so recency order matches actual turn activity.
+func (h *Home) refreshLastTurnTimestamps() {
+	for _, g := range h.groupTree.Groups {
+		for _, s := range g.Sessions {
+			s.RefreshLastTurnAt()
+		}
+	}
+}
+
 // rebuildFlatItems rebuilds the flattened view from group tree
 func (h *Home) rebuildFlatItems() {
 	h.rebuildFlatItemsAt(time.Now())
@@ -666,6 +677,19 @@ func (h *Home) rebuildFlatItemsAt(now time.Time) {
 		// in the active view and sinks below the divider.
 		activity := h.groupTree.GroupActivityMapWith(viewArchived, h.viewModeOpts)
 		h.flatItems = session.PartitionByViewModeWith(h.flatItems, h.groupViewMode, activity, h.viewModeOpts)
+
+		// Recent-flat: order by real turn activity. Sorting lives here rather
+		// than in PartitionByViewMode because sessionSortTime needs the hook
+		// watcher, which is UI-layer state the session package cannot reach.
+		if h.groupViewMode == session.GroupViewRecentFlat {
+			sort.SliceStable(h.flatItems, func(i, j int) bool {
+				si, sj := h.flatItems[i].Session, h.flatItems[j].Session
+				if si == nil || sj == nil {
+					return si != nil
+				}
+				return h.sessionSortTime(si).After(h.sessionSortTime(sj))
+			})
+		}
 	}
 
 	// Recompute IsLastInGroup, IsLastSubSession and ParentIsLastInGroup on the
