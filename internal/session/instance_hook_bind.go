@@ -995,6 +995,35 @@ func (i *Instance) bindClaudeSessionFromHook(sessionID, hookSource, hookEvent, a
 	default:
 		i.linkedClaudeSessionID = sessionID
 	}
+
+	// A conversation has one owner, and this hook payload just proved it is
+	// us. Any other instance still claiming it started or previously hosted
+	// the conversation and never let go - leave it bound and it goes on
+	// mirroring this session: same transcript in the mobile app, same idle
+	// time, while showing its own dead tmux pane's status. Release it.
+	var released int64
+	relErr := i.withOwningStateDB(func(db *statedb.StateDB) error {
+		var err error
+		released, err = db.ReleaseClaudeSessionBindingFromOthers(i.ID, sessionID)
+		return err
+	})
+	switch {
+	case errors.Is(relErr, errNoStateDB):
+	case relErr != nil:
+		sessionLog.Warn("claude_session_release_others_failed",
+			slog.String("instance_id", i.ID),
+			slog.String("session_id", sessionID),
+			slog.String("error", relErr.Error()))
+	case released > 0:
+		sessionLog.Info("claude_session_released_from_others",
+			slog.String("instance_id", i.ID),
+			slog.String("session_id", sessionID),
+			slog.Int64("released", released))
+		_ = WriteSessionIDLifecycleEvent(SessionIDLifecycleEvent{
+			InstanceID: i.ID, Tool: i.Tool, Action: "release_others",
+			Source: hookSource, NewID: sessionID, HookEvent: hookEvent,
+		})
+	}
 }
 
 // confirmClaudeSessionLink records the authoritative recall session_links
