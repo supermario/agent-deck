@@ -1116,6 +1116,20 @@ func (i *Instance) GetJSONLPathForInstance() string {
 	return i.GetJSONLPath()
 }
 
+// GetTranscriptPathForInstance resolves this instance's native transcript.
+// Claude stores conversations beneath its config directory, while Codex stores
+// rollout JSONL files beneath CODEX_HOME/sessions. Callers that render a
+// conversation should use this rather than the Claude-named helper above.
+func (i *Instance) GetTranscriptPathForInstance() string {
+	if IsClaudeCompatible(i.Tool) {
+		return i.GetJSONLPathForInstance()
+	}
+	if IsCodexCompatible(i.Tool) {
+		return codexRolloutPathInHome(i.CodexSessionID, i.getCodexHomeDir())
+	}
+	return ""
+}
+
 // claudeReaderConfigDirs lists the Claude config dirs the last-response
 // readers (getClaudeLastResponse, findLatestClaudeTranscriptOnDisk) may read,
 // in order: the instance's own dir (account/conductor/group), the same

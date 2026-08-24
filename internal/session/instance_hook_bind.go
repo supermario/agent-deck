@@ -931,6 +931,16 @@ func (i *Instance) RefreshLiveSessionIDs() {
 	if i.Tool == "gemini" {
 		i.syncGeminiSessionFromTmux()
 	}
+	if IsCodexCompatible(i.Tool) {
+		// Codex publishes its active thread UUID through the tmux environment.
+		// Mobile/API callers load a fresh instance from SQLite for every request,
+		// so refresh it here just as we do for Claude; otherwise a live Codex
+		// session whose ID has not yet been persisted looks transcript-less.
+		if id, err := i.tmuxSession.GetEnvironment("CODEX_SESSION_ID"); err == nil && id != "" && id != i.CodexSessionID {
+			i.CodexSessionID = id
+			i.CodexDetectedAt = time.Now()
+		}
+	}
 }
 
 // bindClaudeSessionFromHook performs the common bookkeeping when
