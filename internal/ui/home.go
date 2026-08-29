@@ -2643,6 +2643,8 @@ func (h *Home) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 			h.instancesMu.Lock()
 			oldCount := len(h.instances)
 			session.CarryOverReloadState(h.instances, msg.instances)
+			// Preserve the recency sort key across the swap (see carryLastTurnAt).
+			carryLastTurnAt(h.instances, msg.instances)
 			h.instances = msg.instances
 			newCount := len(msg.instances)
 			uiLog.Debug("reload_load_sessions", slog.Int("old_count", oldCount), slog.Int("new_count", newCount), slog.String("profile", h.profile))
@@ -4183,6 +4185,20 @@ func (h *Home) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Back on the home screen: a newer build waiting restarts now, not a
 		// tick later that a quick re-attach would beat (defect 310).
 		syncCmd = tea.Batch(syncCmd, h.restartOnDetach())
+
+		// The session we just left is the one most likely to have gained turns
+		// while we were attached, and its cached timestamp is frozen at attach
+		// time. Refresh just that one - a single transcript tail read, not the
+		// whole fleet - so it sorts into its true position on this repaint
+		// instead of visibly jumping on the next tick.
+		if h.groupViewMode == session.GroupViewRecentFlat && msg.attachedSessionID != "" {
+			h.instancesMu.RLock()
+			returned := h.instanceByID[msg.attachedSessionID]
+			h.instancesMu.RUnlock()
+			if returned != nil {
+				returned.RefreshLastTurnAt()
+			}
+		}
 
 		selectedBefore := h.captureSelectedItemIdentity()
 		h.rebuildFlatItemsPreservingSelection(selectedBefore)

@@ -434,6 +434,43 @@ func (h *Home) refreshLastTurnTimestamps() {
 	}
 }
 
+// carryLastTurnAt copies the cached transcript last-turn timestamps from the
+// outgoing instances onto the freshly-loaded ones, matched by session ID.
+//
+// Instance.lastTurnAt is an in-memory cache that is never persisted, so a
+// storage reload (which replaces every *Instance wholesale) resets it to zero
+// for the whole fleet. GroupViewRecentFlat sorts on it and falls back to the
+// badge formula when it is zero, so without this the entire list re-orders to a
+// different sort key the instant a reload lands, then snaps back on the next
+// 2s tick when refreshLastTurnTimestamps repopulates it. Re-reading every
+// transcript on reload would fix it too, but costs a 1MB tail read per session;
+// the cached values are still valid, so carry them.
+func carryLastTurnAt(prev, next []*session.Instance) {
+	if len(prev) == 0 || len(next) == 0 {
+		return
+	}
+	cached := make(map[string]time.Time, len(prev))
+	for _, inst := range prev {
+		if inst == nil {
+			continue
+		}
+		if ts := inst.GetLastTurnAt(); !ts.IsZero() {
+			cached[inst.ID] = ts
+		}
+	}
+	if len(cached) == 0 {
+		return
+	}
+	for _, inst := range next {
+		if inst == nil {
+			continue
+		}
+		if ts, ok := cached[inst.ID]; ok {
+			inst.SetLastTurnAt(ts)
+		}
+	}
+}
+
 // rebuildFlatItems rebuilds the flattened view from group tree
 func (h *Home) rebuildFlatItems() {
 	h.rebuildFlatItemsAt(time.Now())
