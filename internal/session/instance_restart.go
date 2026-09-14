@@ -591,6 +591,11 @@ func (i *Instance) restart(env map[string]string) (err error) {
 	// recording a failure against it if that pane died.
 	i.bumpSpawnGenAndBarrier()
 
+	// A restart can land in a directory this config dir has never trusted (a
+	// moved worktree, a switched account), so it needs the same pre-accept as a
+	// cold start.
+	_ = EnsureClaudeFolderTrust(i)
+
 	if len(env) > 0 {
 		i.restartEnv = make(map[string]string, len(env))
 		for key, value := range env {
@@ -1240,6 +1245,11 @@ func (i *Instance) RestartFresh() error {
 	// likewise unconditional — an old watcher whose session is already gone is
 	// the one most likely to write a spurious failure.
 	i.bumpSpawnGenAndBarrier()
+
+	// A restart can land in a directory this config dir has never trusted (a
+	// moved worktree, a switched account), so it needs the same pre-accept as a
+	// cold start.
+	_ = EnsureClaudeFolderTrust(i)
 
 	prevTmux := i.tmuxSession
 	prevKilled := false
