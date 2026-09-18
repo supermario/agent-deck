@@ -699,12 +699,12 @@ func (h *Home) renderSessionInfoCard(inst *session.Instance, width, height int) 
 	// Tool
 	b.WriteString(fmt.Sprintf("%s %s\n", labelStyle.Render("Tool:"), valueStyle.Render(cardTool)))
 
-	// Use the same cached metadata as the row; no account/config resolution.
-	// An empty label means the row suppressed the badge (single-login machine,
-	// inherited slot) — drop the whole line rather than print an empty value.
+	// Use the same cached label as the row; no resolution on the card path. An
+	// empty label means this session runs on the default ~/.claude, so the line
+	// is dropped rather than printed empty.
 	if account := h.getSessionRenderState(inst).accountDisplay.label; account != "" {
-		account = cellTruncate(account, max(0, width-cellWidth("Account slot: ")), "…")
-		b.WriteString(fmt.Sprintf("%s %s\n", labelStyle.Render("Account slot:"), valueStyle.Render(account)))
+		account = cellTruncate(account, max(0, width-cellWidth("Claude config: ")), "…")
+		b.WriteString(fmt.Sprintf("%s %s\n", labelStyle.Render("Claude config:"), valueStyle.Render(account)))
 	}
 
 	// Session ID (if available) - Claude, Gemini, OpenCode, or generic (Hermes/custom tools)

@@ -741,15 +741,12 @@ type Home struct {
 	// one. Cached here so all rows of a frame agree; reloaded after panel save.
 	showPaneTitles bool
 
-	// accountSlotsConfigured mirrors len(session.ConfiguredAccountNames(cfg)) > 0,
-	// the same gate the New/Edit Session dialogs use to hide their account rows
-	// (#2152). A machine with no [profiles.<name>.claude].config_dir block has
-	// one login, so "which slot is this session on" is not a question that can
-	// have two answers — the inherited badge would be dead width on every row.
-	// Atomic because refreshSessionRenderSnapshot reads it from the background
-	// refresher goroutine while the settings panel writes it from the Bubble Tea
-	// event loop. Explicit slots ignore this gate; see newAccountPresentation.
-	accountSlotsConfigured atomic.Bool
+	// accountLabels maps session ID -> the Claude config-dir label its row shows
+	// (empty for the ordinary ~/.claude). Resolved on the event loop in
+	// rebuildFlatItemsAt, the only place Instance.GroupPath is safe to read, and
+	// consumed by the snapshot refresher on its own goroutine - hence an
+	// atomic.Value published whole, like sessionRenderSnapshot.
+	accountLabels atomic.Value // map[string]string
 
 	// Sessions/Preview split (issue #1092): percentage of width allocated to
 	// preview pane. Loaded from config.toml [ui] preview_pct, adjustable
@@ -5197,7 +5194,7 @@ func (h *Home) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 				h.showSessionTimestamps = config.Display.ShowSessionTimestamps
 				h.showPaneTitles = config.Display.ShowPaneTitles
 				h.hiddenToolBadge = hiddenToolBadgeFor(config)
-				h.setAccountSlotsConfigured(len(session.ConfiguredAccountNames(config)) > 0)
+				h.refreshAccountLabelsAfterConfigChange()
 				h.applySavedLayoutSettings(config.UI)
 				h.rebuildFlatItemsPreservingSelection(h.captureSelectedItemIdentity())
 

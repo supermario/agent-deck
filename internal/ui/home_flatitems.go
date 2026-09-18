@@ -478,6 +478,10 @@ func (h *Home) rebuildFlatItems() {
 
 func (h *Home) rebuildFlatItemsAt(now time.Time) {
 	h.nextTimeFilterExpiry = time.Time{}
+	// Config-dir labels for the row badges. Here because this runs on the event
+	// loop with the group tree in hand, so GroupPath reads are safe and each
+	// session's group path is known without touching Instance.
+	h.refreshAccountLabels()
 	h.jumpMode = false
 	h.jumpBuffer = ""
 

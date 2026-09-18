@@ -347,25 +347,95 @@ func (h *Home) getSessionRenderSnapshot() map[string]sessionRenderState {
 	return nil
 }
 
-// setAccountSlotsConfigured updates only inherited account presentations when
-// settings cross the configured/unconfigured boundary. Copy the snapshot so
-// active renderers keep an immutable view, without rereading session state.
-func (h *Home) setAccountSlotsConfigured(configured bool) {
+// refreshAccountLabels re-resolves every session's Claude config-dir label and
+// returns the published map.
+//
+// Runs on the event loop, where GroupPath can be read without racing
+// MoveSessionToGroup. Memoised per (account, group, conductor) triple so a
+// hundred-session deck resolves config a handful of times instead of per row;
+// the conductor part only participates when the title actually carries the
+// prefix the resolver keys on, so ordinary rows still share one entry.
+func (h *Home) refreshAccountLabels() map[string]string {
+	labels := make(map[string]string)
+	if h.groupTree == nil {
+		h.accountLabels.Store(labels)
+		return labels
+	}
+	memo := make(map[string]string)
+	for _, g := range h.groupTree.Groups {
+		if g == nil {
+			continue
+		}
+		for _, inst := range g.Sessions {
+			// Every tool, not just Claude: agent-deck exports the resolved
+			// CLAUDE_CONFIG_DIR into the session's environment, so a shell
+			// opened in a work group really does run against that account the
+			// moment anyone types claude in it.
+			if inst == nil {
+				continue
+			}
+			account := inst.GetAccountThreadSafe()
+			title := inst.GetTitleThreadSafe()
+			conductor := ""
+			if strings.HasPrefix(title, "conductor-") {
+				conductor = title
+			}
+			key := account + "\x00" + g.Path + "\x00" + conductor
+			label, ok := memo[key]
+			if !ok {
+				label = session.NonDefaultClaudeConfigLabel(account, g.Path, title)
+				memo[key] = label
+			}
+			if label != "" {
+				labels[inst.ID] = label
+			}
+		}
+	}
+	h.accountLabels.Store(labels)
+	return labels
+}
+
+// accountLabelFor returns a session's config-dir label, empty when it runs on
+// the default dir or labels have not been resolved yet.
+func (h *Home) accountLabelFor(id string) string {
+	labels, _ := h.accountLabels.Load().(map[string]string)
+	return labels[id]
+}
+
+// sameAccountLabels reports whether two published label maps agree, so a
+// settings save that changed nothing relevant leaves the snapshot untouched.
+func sameAccountLabels(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for id, label := range a {
+		if b[id] != label {
+			return false
+		}
+	}
+	return true
+}
+
+// refreshAccountLabelsAfterConfigChange reacts to a settings save. The badge keys off the
+// resolved config dir rather than whether named slots exist, but a save can
+// rewrite the group/profile config_dir blocks that resolution reads, so labels
+// are recomputed and the published presentations refreshed. A save that changes
+// no label leaves the snapshot pointer alone. Copy the snapshot so active
+// renderers keep an immutable view, without rereading session state.
+func (h *Home) refreshAccountLabelsAfterConfigChange() {
+	previous, _ := h.accountLabels.Load().(map[string]string)
+	if sameAccountLabels(previous, h.refreshAccountLabels()) {
+		return
+	}
 	h.sessionRenderSnapshotMu.Lock()
 	defer h.sessionRenderSnapshotMu.Unlock()
-	if h.accountSlotsConfigured.Swap(configured) == configured {
+	published := h.getSessionRenderSnapshot()
+	if len(published) == 0 {
 		return
 	}
-	previous := h.getSessionRenderSnapshot()
-	if len(previous) == 0 {
-		return
-	}
-	snap := make(map[string]sessionRenderState, len(previous))
-	display := newAccountPresentation("", configured)
-	for id, state := range previous {
-		if state.account == "" {
-			state.accountDisplay = display
-		}
+	snap := make(map[string]sessionRenderState, len(published))
+	for id, state := range published {
+		state.accountDisplay = newAccountPresentation(h.accountLabelFor(id))
 		snap[id] = state
 	}
 	h.sessionRenderSnapshot.Store(snap)
@@ -378,13 +448,13 @@ func (h *Home) setAccountSlotsConfigured(configured bool) {
 func (h *Home) publishSessionRenderSnapshot(snap map[string]sessionRenderState) {
 	h.sessionRenderSnapshotMu.Lock()
 	defer h.sessionRenderSnapshotMu.Unlock()
-	accounts := make(map[string]accountPresentation)
-	slotsConfigured := h.accountSlotsConfigured.Load()
+	presentations := make(map[string]accountPresentation)
 	for id, state := range snap {
-		display, ok := accounts[state.account]
+		label := h.accountLabelFor(id)
+		display, ok := presentations[label]
 		if !ok {
-			display = newAccountPresentation(state.account, slotsConfigured)
-			accounts[state.account] = display
+			display = newAccountPresentation(label)
+			presentations[label] = display
 		}
 		state.accountDisplay = display
 		snap[id] = state
@@ -467,7 +537,7 @@ func (h *Home) getSessionRenderState(inst *session.Instance) sessionRenderState 
 		status:         inst.GetStatusThreadSafe(),
 		tool:           inst.DisplayToolThreadSafe(),
 		account:        account,
-		accountDisplay: newAccountPresentation(account, h.accountSlotsConfigured.Load()),
+		accountDisplay: newAccountPresentation(h.accountLabelFor(inst.ID)),
 		title:          inst.GetTitleThreadSafe(),
 		autoName:       inst.GetAutoName(),
 		autoNameDesc:   inst.GetAutoNameDescription(),
