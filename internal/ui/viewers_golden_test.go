@@ -188,7 +188,7 @@ func TestViewersRowWidthBudget_Golden(t *testing.T) {
 				tool:           "shell",
 				title:          inst.Title,
 				account:        inst.Account,
-				accountDisplay: newAccountPresentation(inst.Account, true),
+				accountDisplay: newAccountPresentation(inst.Account),
 			}
 			var b strings.Builder
 			h.renderSessionItem(&b, session.Item{Type: session.ItemTypeSession, Session: inst, Level: 1, Path: "work", IsLastInGroup: true}, false, map[string]sessionRenderState{inst.ID: state}, listWidth)

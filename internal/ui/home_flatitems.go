@@ -549,6 +549,10 @@ func (h *Home) rebuildFlatItemsAt(now time.Time) {
 	// (remote_sync.go), once this rebuild has settled the filters.
 	defer h.noteRemoteHotTargets()
 	h.nextTimeFilterExpiry = time.Time{}
+	// Config-dir labels for the row badges. Here because this runs on the event
+	// loop with the group tree in hand, so GroupPath reads are safe and each
+	// session's group path is known without touching Instance.
+	h.refreshAccountLabels()
 	// Jump hints are handed out by row position. A background rebuild (a
 	// tick in a grouped view, a storage reload, a remote poll) that leaves
 	// every hint on the same row must not close jump mode or drop the letters

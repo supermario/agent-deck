@@ -55,7 +55,7 @@ func TestSessionRowWidthBudget_Golden(t *testing.T) {
 				tool:           "claude",
 				title:          inst.Title,
 				account:        step.account,
-				accountDisplay: newAccountPresentation(step.account, true),
+				accountDisplay: newAccountPresentation(step.account),
 			}
 			var b strings.Builder
 			h.renderSessionItem(&b, session.Item{Type: session.ItemTypeSession, Session: inst, Level: 1, Path: "work", IsLastInGroup: true}, false, map[string]sessionRenderState{inst.ID: state}, listWidth)
