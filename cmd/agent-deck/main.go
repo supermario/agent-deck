@@ -568,6 +568,9 @@ func main() {
 				handleList(profile, args[1:])
 			}
 			return
+		case "overlay-snapshot":
+			handleOverlaySnapshot(profile, args[1:])
+			return
 		case "remove", "rm":
 			handleRemove(profile, args[1:])
 			return
