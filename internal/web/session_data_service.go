@@ -49,7 +49,27 @@ type SessionDataService struct {
 	// (refreshMenuTmuxCaches, menuCacheRefreshAge).
 	refreshTmuxCaches func()
 	cacheRefreshAge   time.Duration
+
+	// statusMu guards lastStatusRefresh, which records when each session last
+	// had its live status re-read. See statusRefreshInterval.
+	statusMu          sync.Mutex
+	lastStatusRefresh map[string]time.Time
 }
+
+// statusRefreshInterval bounds how often one session's live status is re-read
+// during a snapshot build.
+//
+// UpdateStatus does real tmux work per session (measured at 50-85ms each on a
+// deck with ~100 sessions). A snapshot build re-read every session every time,
+// so a build cost 5-8 seconds, and since a build holds the menu snapshot mutex
+// the whole time, everything reading that snapshot (the phone's session list)
+// waited behind it.
+//
+// Spacing the re-reads per session takes that off the hot path without going
+// stale where it matters: a session whose hooks are emitting has its status
+// updated from that hook data on every build regardless of this, and it is the
+// sessions nothing is happening in that wait longer to be re-examined.
+const statusRefreshInterval = 15 * time.Second
 
 // NewSessionDataService creates a SessionDataService for a profile.
 //
@@ -371,9 +391,38 @@ func (s *SessionDataService) refreshStatuses(instances []*session.Instance) {
 			if inst.GetTmuxSession() == nil {
 				return nil
 			}
+			// Fork: re-read a session's live status at most every
+			// statusRefreshInterval; hook data above still lands every build.
+			if !s.shouldRefreshStatus(inst.ID) {
+				return nil
+			}
 			_ = statusPass.UpdateStatus(inst)
 			return nil
 		})
 	}
 	_ = g.Wait()
+}
+
+// shouldRefreshStatus reports whether this session's live status is due a
+// re-read, and records the decision. A session seen for the first time is
+// always due, so a newly added session is never shown with no status at all.
+func (s *SessionDataService) shouldRefreshStatus(id string) bool {
+	if id == "" {
+		return true
+	}
+	now := time.Now()
+	if s.now != nil {
+		now = s.now()
+	}
+
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+	if s.lastStatusRefresh == nil {
+		s.lastStatusRefresh = make(map[string]time.Time)
+	}
+	if last, seen := s.lastStatusRefresh[id]; seen && now.Sub(last) < statusRefreshInterval {
+		return false
+	}
+	s.lastStatusRefresh[id] = now
+	return true
 }

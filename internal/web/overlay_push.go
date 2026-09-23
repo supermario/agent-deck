@@ -144,6 +144,14 @@ type overlayPusher struct {
 	// time that contributes nothing is otherwise silent, and the reason is never
 	// the same one twice.
 	stats overlayBuildStats
+	// Single-flight state for pushes, guarded by mu. A push holds the menu
+	// snapshot mutex while it rebuilds, so letting every trigger start its own
+	// push queues rebuilds behind each other and makes every reader of that
+	// snapshot (the phone's session list) wait for the whole queue, not for one
+	// rebuild. pushing means one is running; pushPending means at least one
+	// trigger arrived while it ran, which schedules exactly one more.
+	pushing     bool
+	pushPending bool
 }
 
 // overlayBuildStats counts what each filter removed, for overlay-snapshot's
@@ -545,12 +553,47 @@ func (o *overlayPusher) logDebug(sessions []overlaySession) {
 	fmt.Fprintf(f, "%s --- pushed %d sessions ---\n", ts, len(sessions))
 }
 
+// triggerAsync asks for a push. Triggers are frequent (every menu mutation
+// fires one) and a push is not cheap: it rebuilds the whole session snapshot,
+// which probes tmux for every session. Running one per trigger piled them up
+// without bound, and because a rebuild holds the menu snapshot mutex, the
+// phone's session list ended up waiting behind a queue of them rather than
+// behind a single rebuild.
+//
+// So at most one push runs at a time, and any triggers that land while it runs
+// collapse into exactly one follow-up run. Nothing is lost: a push always reads
+// the current state when it starts, so one run after the last trigger sees
+// everything those triggers were about.
 func (o *overlayPusher) triggerAsync(ctx context.Context) {
-	go func() {
+	o.mu.Lock()
+	if o.pushing {
+		o.pushPending = true
+		o.mu.Unlock()
+		return
+	}
+	o.pushing = true
+	o.mu.Unlock()
+
+	go o.pushUntilSettled(ctx)
+}
+
+// pushUntilSettled runs pushes one at a time until no further trigger arrived
+// during the last one. The caller must have claimed the single-flight slot.
+func (o *overlayPusher) pushUntilSettled(ctx context.Context) {
+	for {
 		pushCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		defer cancel()
 		o.push(pushCtx)
-	}()
+		cancel()
+
+		o.mu.Lock()
+		if !o.pushPending || ctx.Err() != nil {
+			o.pushing = false
+			o.mu.Unlock()
+			return
+		}
+		o.pushPending = false
+		o.mu.Unlock()
+	}
 }
 
 // resetHash forces the next push to send regardless of content.
@@ -572,8 +615,10 @@ func (o *overlayPusher) startPeriodicPush(ctx context.Context, interval time.Dur
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				// Through the same gate as every other trigger, so a slow
+				// rebuild cannot have ticks stacking up behind it.
 				o.resetHash()
-				o.push(ctx)
+				o.triggerAsync(ctx)
 			}
 		}
 	}()
