@@ -226,7 +226,7 @@ func printRemoteSubcommandUsage(command string) {
 	case "rename":
 		fmt.Println("Usage: agent-deck remote rename <remote-name> <session-title-or-id> <new-title>")
 	case "update":
-		fmt.Println("Usage: agent-deck remote update [name | --all]")
+		fmt.Println("Usage: agent-deck remote update [name | --all] [--local-binary]")
 		fmt.Println("\nUpdates every remote that is older than this controller (v" + Version + ") when no name is given.")
 		fmt.Println("Exit status is 1 when any remote failed.")
 		fmt.Println("\nOptions:")
@@ -242,6 +242,10 @@ func printRemoteSubcommandUsage(command string) {
 		fmt.Println("        Install or migrate each remote's own update timer instead of updating its binary")
 		fmt.Println("  --json")
 		fmt.Println("        Output every result as JSON")
+		fmt.Println("  --local-binary")
+		fmt.Println("        Upload this controller's own binary instead of downloading a release.")
+		fmt.Println("        Only to a remote of the same OS/arch, and without any version")
+		fmt.Println("        comparison: this is how a local or fork build reaches a remote.")
 	default:
 		printRemoteUsage()
 	}
@@ -1027,6 +1031,7 @@ func handleRemoteUpdate(args []string) {
 	dryRun := fs.Bool("dry-run", false, "Show the verified installation plan without changing remotes")
 	jsonOutput := fs.Bool("json", false, "Output every result as JSON")
 	installTimer := fs.Bool("install-timer", false, "Install or migrate each remote's own update timer (its `update --install-timer`) instead of updating its binary")
+	localBinary := fs.Bool("local-binary", false, "Upload this controller's own binary instead of downloading a release (same OS/arch only)")
 	_ = parseCLIFlags(fs, reorderRemoteArgs(fs, args))
 	if fs.NArg() > 1 {
 		fmt.Fprintln(os.Stderr, "Error: expected one remote name or --all")
@@ -1034,6 +1039,12 @@ func handleRemoteUpdate(args []string) {
 	}
 	if *installTimer && (*fromBuild != "" || *force || *dryRun) {
 		fmt.Fprintln(os.Stderr, "Error: --install-timer takes only a remote name or --all (and --json)")
+		exitCLI(2)
+	}
+	if *localBinary && (*fromBuild != "" || *installTimer || *dryRun) {
+		// --local-binary uploads for real with no planning step, so a
+		// --dry-run here would silently change remotes it promised not to.
+		fmt.Fprintln(os.Stderr, "Error: --local-binary cannot be combined with --from-build, --install-timer or --dry-run")
 		exitCLI(2)
 	}
 	// An explicit update also installs (or migrates) each updated remote's
@@ -1080,6 +1091,25 @@ func handleRemoteUpdate(args []string) {
 	if *installTimer {
 		results := runRemoteTimerInstall(context.Background(), remotes)
 		if printRemoteTimerInstall(os.Stdout, results, *jsonOutput) > 0 {
+			exitCLI(1)
+		}
+		return
+	}
+	// --local-binary skips release resolution entirely: the artifact is
+	// already on this disk, and a fork build shares its version string with
+	// the release it descends from, so the usual "only if newer" planning
+	// would decline to deploy it.
+	if *localBinary {
+		results := runLocalBinaryUpdates(context.Background(), remotes, Version)
+		if *jsonOutput {
+			if err := writeRemoteUpdateJSON(os.Stdout, results); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				exitCLI(1)
+			}
+		} else {
+			printRemoteUpdateTable(os.Stdout, results)
+		}
+		if session.CountRemoteUpdateFailures(results) > 0 {
 			exitCLI(1)
 		}
 		return
