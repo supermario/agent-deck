@@ -1,0 +1,66 @@
+package web
+
+import (
+	"testing"
+	"time"
+)
+
+// Re-reading every session's live status on every snapshot build is what made a
+// build take seconds: the work is per session and a build runs every few
+// seconds. Each session is due at most once per interval, not once per build.
+func TestShouldRefreshStatus_RateLimitsPerSession(t *testing.T) {
+	now := time.Now()
+	svc := NewSessionDataService("test")
+	svc.now = func() time.Time { return now }
+
+	if !svc.shouldRefreshStatus("a") {
+		t.Fatal("a session seen for the first time must be read immediately")
+	}
+	if svc.shouldRefreshStatus("a") {
+		t.Error("a build moments later must not re-read the same session")
+	}
+	if !svc.shouldRefreshStatus("b") {
+		t.Error("an unrelated session must not be held back by another's schedule")
+	}
+
+	now = now.Add(statusRefreshInterval - time.Second)
+	if svc.shouldRefreshStatus("a") {
+		t.Error("still inside the interval, so still no re-read")
+	}
+
+	now = now.Add(2 * time.Second)
+	if !svc.shouldRefreshStatus("a") {
+		t.Error("once the interval has passed the session must be re-read")
+	}
+}
+
+// The shape that caused the problem: many builds in quick succession over many
+// sessions. Each session should be read once, not once per build.
+func TestShouldRefreshStatus_ManyBuildsReadEachSessionOnce(t *testing.T) {
+	now := time.Now()
+	svc := NewSessionDataService("test")
+	svc.now = func() time.Time { return now }
+
+	ids := []string{"s1", "s2", "s3", "s4", "s5"}
+	reads := 0
+	for build := 0; build < 10; build++ {
+		for _, id := range ids {
+			if svc.shouldRefreshStatus(id) {
+				reads++
+			}
+		}
+		now = now.Add(time.Second) // a build every second, as the pusher does
+	}
+
+	if reads != len(ids) {
+		t.Errorf("%d status reads over 10 builds of %d sessions, want %d (one each)", reads, len(ids), len(ids))
+	}
+}
+
+// A session with no id has no schedule to key off, so it must never be skipped.
+func TestShouldRefreshStatus_EmptyIDAlwaysReads(t *testing.T) {
+	svc := NewSessionDataService("test")
+	if !svc.shouldRefreshStatus("") || !svc.shouldRefreshStatus("") {
+		t.Error("a session with no id must never be throttled out of a status read")
+	}
+}
