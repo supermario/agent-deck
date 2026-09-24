@@ -82,7 +82,7 @@ func TestRunLocalBinaryUpdates_DeploysEvenWhenVersionsMatch(t *testing.T) {
 	}
 	useStub(t, stub)
 
-	results := runLocalBinaryUpdates(context.Background(), oneRemote(), "1.16.10")
+	results := runLocalBinaryUpdates(context.Background(), oneRemote(), "1.16.10", false)
 
 	if len(results) != 1 {
 		t.Fatalf("got %d results, want 1", len(results))
@@ -114,7 +114,7 @@ func TestRunLocalBinaryUpdates_RefusesArchitectureMismatch(t *testing.T) {
 	stub := &localBinaryStub{version: "1.16.10", found: true, goos: "plan9", goarch: "mips64"}
 	useStub(t, stub)
 
-	results := runLocalBinaryUpdates(context.Background(), oneRemote(), "1.16.10")
+	results := runLocalBinaryUpdates(context.Background(), oneRemote(), "1.16.10", false)
 
 	if results[0].Outcome != session.RemoteUpdateOutcomeFailed {
 		t.Errorf("outcome = %v, want Failed", results[0].Outcome)
@@ -136,7 +136,7 @@ func TestRunLocalBinaryUpdates_PlatformProbeFailureDeploysNothing(t *testing.T) 
 	stub := &localBinaryStub{platErr: errors.New("ssh: connect timed out")}
 	useStub(t, stub)
 
-	results := runLocalBinaryUpdates(context.Background(), oneRemote(), "1.16.10")
+	results := runLocalBinaryUpdates(context.Background(), oneRemote(), "1.16.10", false)
 
 	if results[0].Outcome != session.RemoteUpdateOutcomeFailed {
 		t.Errorf("outcome = %v, want Failed", results[0].Outcome)
@@ -157,7 +157,7 @@ func TestRunLocalBinaryUpdates_InstallFailureIsReported(t *testing.T) {
 	}
 	useStub(t, stub)
 
-	results := runLocalBinaryUpdates(context.Background(), oneRemote(), "1.16.10")
+	results := runLocalBinaryUpdates(context.Background(), oneRemote(), "1.16.10", false)
 
 	if results[0].Outcome != session.RemoteUpdateOutcomeFailed {
 		t.Errorf("outcome = %v, want Failed", results[0].Outcome)
@@ -215,5 +215,98 @@ func TestReadLocalBinary_RejectsEmptyFile(t *testing.T) {
 	fakeLocalBinary(t, "")
 	if _, _, err := readLocalBinary(); err == nil {
 		t.Error("an empty binary must not be deployed")
+	}
+}
+
+// restartStub records whether the deploy asked for a headless restart.
+type restartStub struct {
+	localBinaryStub
+	calls  int
+	report session.HeadlessRestartReport
+	err    error
+}
+
+func (s *restartStub) RestartHeadlessAgents(context.Context) (session.HeadlessRestartReport, error) {
+	s.calls++
+	return s.report, s.err
+}
+
+// A deployed binary does not take effect in a process that is already running,
+// so a successful push restarts the remote's headless processes by default.
+func TestRunLocalBinaryUpdates_RestartsHeadlessAfterDeploy(t *testing.T) {
+	fakeLocalBinary(t, "mac-build")
+	stub := &restartStub{
+		localBinaryStub: localBinaryStub{goos: runtime.GOOS, goarch: runtime.GOARCH},
+		report:          session.HeadlessRestartReport{Restarted: []string{"2 x remote-agent"}},
+	}
+	orig := newLocalBinaryPusher
+	newLocalBinaryPusher = func(string, session.RemoteConfig) localBinaryPusher { return stub }
+	t.Cleanup(func() { newLocalBinaryPusher = orig })
+
+	results := runLocalBinaryUpdates(context.Background(), oneRemote(), "1.16.10", true)
+
+	if stub.calls != 1 {
+		t.Fatalf("restart calls = %d, want 1", stub.calls)
+	}
+	if !strings.Contains(results[0].Note, "2 x remote-agent") {
+		t.Errorf("note = %q, want it to report what was restarted", results[0].Note)
+	}
+}
+
+// A failed deploy must never restart anything: the remote is still running the
+// binary it had, and that is the one that should keep serving.
+func TestRunLocalBinaryUpdates_NoRestartWhenDeployFails(t *testing.T) {
+	fakeLocalBinary(t, "mac-build")
+	stub := &restartStub{
+		localBinaryStub: localBinaryStub{
+			goos: runtime.GOOS, goarch: runtime.GOARCH,
+			installErr: errors.New("permission denied"),
+		},
+	}
+	orig := newLocalBinaryPusher
+	newLocalBinaryPusher = func(string, session.RemoteConfig) localBinaryPusher { return stub }
+	t.Cleanup(func() { newLocalBinaryPusher = orig })
+
+	runLocalBinaryUpdates(context.Background(), oneRemote(), "1.16.10", true)
+
+	if stub.calls != 0 {
+		t.Errorf("restart calls = %d, want 0 after a failed deploy", stub.calls)
+	}
+}
+
+// A restart that fails is reported, not swallowed, and does not turn a
+// successful install into a failure.
+func TestRunLocalBinaryUpdates_RestartFailureIsReportedNotFatal(t *testing.T) {
+	fakeLocalBinary(t, "mac-build")
+	stub := &restartStub{
+		localBinaryStub: localBinaryStub{goos: runtime.GOOS, goarch: runtime.GOARCH},
+		err:             errors.New("ssh closed"),
+	}
+	orig := newLocalBinaryPusher
+	newLocalBinaryPusher = func(string, session.RemoteConfig) localBinaryPusher { return stub }
+	t.Cleanup(func() { newLocalBinaryPusher = orig })
+
+	results := runLocalBinaryUpdates(context.Background(), oneRemote(), "1.16.10", true)
+
+	if results[0].Outcome != session.RemoteUpdateOutcomeUpdated {
+		t.Errorf("outcome = %v, want Updated: the binary did land", results[0].Outcome)
+	}
+	if !strings.Contains(results[0].Note, "headless restart failed") {
+		t.Errorf("note = %q, want the restart failure surfaced", results[0].Note)
+	}
+}
+
+// Opting out leaves the remote's processes alone.
+func TestRunLocalBinaryUpdates_RestartCanBeDisabled(t *testing.T) {
+	fakeLocalBinary(t, "mac-build")
+	stub := &restartStub{localBinaryStub: localBinaryStub{goos: runtime.GOOS, goarch: runtime.GOARCH}}
+	orig := newLocalBinaryPusher
+	newLocalBinaryPusher = func(string, session.RemoteConfig) localBinaryPusher { return stub }
+	t.Cleanup(func() { newLocalBinaryPusher = orig })
+
+	runLocalBinaryUpdates(context.Background(), oneRemote(), "1.16.10", false)
+
+	if stub.calls != 0 {
+		t.Errorf("restart calls = %d, want 0 when restarting is switched off", stub.calls)
 	}
 }

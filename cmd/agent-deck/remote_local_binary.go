@@ -22,6 +22,12 @@ type localBinaryPusher interface {
 	InstallBinary(ctx context.Context, binaryData []byte, expectedVersion string) error
 }
 
+// headlessRestarter is the optional part of a pusher that can restart the
+// remote's headless processes after a deploy; SSHRunner implements it.
+type headlessRestarter interface {
+	RestartHeadlessAgents(ctx context.Context) (session.HeadlessRestartReport, error)
+}
+
 // newLocalBinaryPusher builds the pusher for one remote. A package variable
 // so tests substitute a stub; nil means NewSSHRunner.
 var newLocalBinaryPusher func(name string, rc session.RemoteConfig) localBinaryPusher
@@ -84,7 +90,7 @@ func checkLocalBinaryPlatform(goos, goarch string) error {
 // different binaries. Passing the flag is the decision, which is why this
 // path exists separately rather than as a flag threaded through
 // UpdateRemotes (whose whole contract is "only ever move a remote forward").
-func runLocalBinaryUpdates(ctx context.Context, remotes map[string]session.RemoteConfig, version string) []session.RemoteUpdateResult {
+func runLocalBinaryUpdates(ctx context.Context, remotes map[string]session.RemoteConfig, version string, restartHeadless bool) []session.RemoteUpdateResult {
 	data, path, err := readLocalBinary()
 	if err != nil {
 		fmt.Printf("Error: %v\n", err)
@@ -134,6 +140,12 @@ func runLocalBinaryUpdates(ctx context.Context, remotes map[string]session.Remot
 				result.Err = fmt.Errorf("deploy failed: %w", ierr)
 			} else {
 				result.Outcome = session.RemoteUpdateOutcomeUpdated
+				// A process keeps running the inode it started from, so the
+				// remote serves the old binary until its headless processes
+				// are restarted. Interactive sessions are left alone.
+				if restartHeadless {
+					restartRemoteHeadless(ctx, runner, &result)
+				}
 			}
 		}
 
@@ -141,4 +153,35 @@ func runLocalBinaryUpdates(ctx context.Context, remotes map[string]session.Remot
 		results = append(results, result)
 	}
 	return results
+}
+
+// restartRemoteHeadless restarts the remote's headless processes onto the
+// binary just deployed and folds what happened into the result's note. A
+// restart that fails does not fail the deploy: the binary is installed either
+// way, and the report says the remote is still serving the old one.
+func restartRemoteHeadless(ctx context.Context, runner localBinaryPusher, result *session.RemoteUpdateResult) {
+	restarter, ok := runner.(headlessRestarter)
+	if !ok {
+		return
+	}
+	report, err := restarter.RestartHeadlessAgents(ctx)
+	switch {
+	case err != nil:
+		result.Note = appendNote(result.Note, fmt.Sprintf("headless restart failed (%v); the remote keeps serving the previous binary until those processes restart", err))
+	default:
+		result.Note = appendNote(result.Note, report.Summary())
+	}
+}
+
+// appendNote joins two report fragments without inventing punctuation when one
+// of them is empty.
+func appendNote(existing, added string) string {
+	switch {
+	case added == "":
+		return existing
+	case existing == "":
+		return added
+	default:
+		return existing + "; " + added
+	}
 }
