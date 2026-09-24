@@ -2921,7 +2921,7 @@ func remoteVerbReadOnly(args []string) bool {
 	switch args[0] {
 	case "add":
 		return len(args) == 3 && args[1] == "--capabilities" && args[2] == "--json"
-	case "list", "ls", "accounts", "version", "status", "overlay-snapshot":
+	case "list", "ls", "accounts", "version", "status", "overlay-snapshot", "mobile-sessions", "mobile-transcript":
 		return true
 	case "voice":
 		return second == "state"

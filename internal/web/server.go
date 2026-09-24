@@ -91,15 +91,17 @@ type Server struct {
 	remoteForwardFields
 	staticTreeState
 
-	cfg         Config
-	httpServer  *http.Server
-	menuData    MenuDataLoader
-	push        pushServiceAPI
-	pushTickets pushTicketStore // Deny tickets of approval pushes (push_approval.go)
-	baseCtx     context.Context
-	cancelBase  context.CancelFunc
-	hookWatcher *session.StatusFileWatcher
-	onListening func()
+	cfg        Config
+	httpServer *http.Server
+	menuData   MenuDataLoader
+	// remoteMobile caches other machines' mobile rows. See mobile_remote.go.
+	remoteMobile remoteMobileCache
+	push         pushServiceAPI
+	pushTickets  pushTicketStore // Deny tickets of approval pushes (push_approval.go)
+	baseCtx      context.Context
+	cancelBase   context.CancelFunc
+	hookWatcher  *session.StatusFileWatcher
+	onListening  func()
 
 	// listenerMu guards listener: the address Listen bound ahead of Start,
 	// nil until then and once Start or Shutdown took it.
