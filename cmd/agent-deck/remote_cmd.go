@@ -242,6 +242,10 @@ func printRemoteSubcommandUsage(command string) {
 		fmt.Println("        Install or migrate each remote's own update timer instead of updating its binary")
 		fmt.Println("  --json")
 		fmt.Println("        Output every result as JSON")
+		fmt.Println("  --no-restart-headless")
+		fmt.Println("        With --local-binary, leave the remote's headless processes")
+		fmt.Println("        (remote-agent, web --no-tui) running the previous binary.")
+		fmt.Println("        They are restarted by default; interactive sessions never are.")
 		fmt.Println("  --local-binary")
 		fmt.Println("        Upload this controller's own binary instead of downloading a release.")
 		fmt.Println("        Only to a remote of the same OS/arch, and without any version")
@@ -1032,6 +1036,7 @@ func handleRemoteUpdate(args []string) {
 	jsonOutput := fs.Bool("json", false, "Output every result as JSON")
 	installTimer := fs.Bool("install-timer", false, "Install or migrate each remote's own update timer (its `update --install-timer`) instead of updating its binary")
 	localBinary := fs.Bool("local-binary", false, "Upload this controller's own binary instead of downloading a release (same OS/arch only)")
+	noRestart := fs.Bool("no-restart-headless", false, "With --local-binary, leave the remote's headless processes running the previous binary")
 	_ = parseCLIFlags(fs, reorderRemoteArgs(fs, args))
 	if fs.NArg() > 1 {
 		fmt.Fprintln(os.Stderr, "Error: expected one remote name or --all")
@@ -1100,7 +1105,7 @@ func handleRemoteUpdate(args []string) {
 	// the release it descends from, so the usual "only if newer" planning
 	// would decline to deploy it.
 	if *localBinary {
-		results := runLocalBinaryUpdates(context.Background(), remotes, Version)
+		results := runLocalBinaryUpdates(context.Background(), remotes, Version, !*noRestart)
 		if *jsonOutput {
 			if err := writeRemoteUpdateJSON(os.Stdout, results); err != nil {
 				fmt.Fprintln(os.Stderr, err)
