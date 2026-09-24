@@ -47,6 +47,10 @@ type mobileSession struct {
 	// Global attention rank, 1 = highest. 0 means unranked and sorts last.
 	// Set by dragging the DotfilesBar overlay; the phone renders the same order.
 	Priority int `json:"priority"`
+	// Host names the machine a session is on, and is empty for this one. The
+	// phone badges a row that has one and addresses it by the id below, which
+	// carries the remote's name (see mobile_remote.go).
+	Host string `json:"host,omitempty"`
 }
 
 type mobileSessionsResponse struct {
@@ -140,38 +144,15 @@ func (s *Server) handleMobileSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	snapshot, err := s.menuData.LoadMenuSnapshot()
+	sessions, err := buildMobileSessions(s.menuData, s.hookStatusLoader)
 	if err != nil {
 		writeMobileError(w, http.StatusInternalServerError, "failed to load sessions")
 		return
 	}
-	refreshSnapshotHookStatuses(snapshot, s.hookStatusLoader)
-
-	priorities := sessionPriorities()
-
-	now := time.Now()
-	out := mobileSessionsResponse{Sessions: []mobileSession{}}
-	for _, item := range snapshot.Items {
-		if item.Session == nil {
-			continue
-		}
-		se := item.Session
-		idle, ttl, active, needsInput := mobileSessionActivity(se, now)
-		out.Sessions = append(out.Sessions, mobileSession{
-			ID:          se.ID,
-			Title:       se.Title,
-			Group:       se.GroupPath,
-			Tool:        se.Tool,
-			Status:      string(se.Status),
-			Substate:    se.Substate,
-			IdleSeconds: idle,
-			TTLSeconds:  ttl,
-			IsActive:    active,
-			NeedsInput:  needsInput,
-			Priority:    priorities[se.ID],
-		})
-	}
-	writeJSON(w, http.StatusOK, out)
+	// Other machines' sessions, served from cache so the phone's list stays a
+	// local read. See mobile_remote.go.
+	sessions = append(sessions, s.remoteMobileSessions(r.Context())...)
+	writeJSON(w, http.StatusOK, mobileSessionsResponse{Sessions: sessions})
 }
 
 // mobileSessionActivity derives the prompt-cache countdown inputs for a session:
@@ -355,6 +336,17 @@ func (s *Server) handleMobileTranscript(w http.ResponseWriter, r *http.Request) 
 	}
 
 	id := r.PathValue("id")
+
+	// afterIndex is parsed before the remote branch so it can be forwarded.
+	afterIndexParam := r.URL.Query().Get("afterIndex")
+
+	// A session on another machine: ask that machine for the same response it
+	// would serve itself. See mobile_remote.go.
+	if remoteName, remoteID, isRemote := splitRemoteMobileID(id); isRemote {
+		s.serveRemoteTranscript(w, r, remoteName, remoteID, afterIndexParam)
+		return
+	}
+
 	inst, err := s.loadMobileInstance(id)
 	if err != nil {
 		writeMobileError(w, http.StatusInternalServerError, "failed to load session")
@@ -374,46 +366,13 @@ func (s *Server) handleMobileTranscript(w http.ResponseWriter, r *http.Request) 
 	// transcript each poll. total is always the full count so the client can
 	// detect a reset (session /clear-roll) when total < its own count.
 	afterIndex := 0
-	if v := r.URL.Query().Get("afterIndex"); v != "" {
-		if n, perr := strconv.Atoi(v); perr == nil && n >= 0 {
+	if afterIndexParam != "" {
+		if n, perr := strconv.Atoi(afterIndexParam); perr == nil && n >= 0 {
 			afterIndex = n
 		}
 	}
 
-	resp := mobileTranscriptResponse{
-		ID:     inst.ID,
-		Title:  inst.Title,
-		Status: string(inst.Status),
-		Turns:  []mobileTurn{},
-	}
-
-	// Resolve strictly by this session's own ID under its own config dir. We do
-	// NOT fall back to "newest .jsonl in the cwd": sessions routinely share a
-	// working directory (e.g. several sessions sharing one working directory), and
-	// newest-in-cwd collapses a just-opened session onto whichever sibling was
-	// written most recently — the reported co-located-session
-	// mixup. If this session has no resolvable transcript yet, an empty result
-	// is the honest answer, not a sibling's history.
-	path := inst.GetTranscriptPathForInstance()
-	if path != "" {
-		all, meta := cachedTranscript(path, inst.Tool)
-		resp.Total = len(all)
-		if meta.ModelID != "" {
-			resp.Model = modelDisplayName(meta.ModelID)
-			resp.ContextTokens = meta.ContextTokens
-			resp.ContextWindow = resolveContextWindow(meta, claudeSettingsModel(inst))
-		}
-		if afterIndex > 0 {
-			if afterIndex <= len(all) {
-				resp.Turns = all[afterIndex:]
-			}
-			// afterIndex > len(all): the client is ahead (roll); leave Turns
-			// empty - it will full-refetch on seeing total < its count.
-		} else {
-			resp.Turns = all
-		}
-	}
-	writeJSON(w, http.StatusOK, resp)
+	writeJSON(w, http.StatusOK, buildMobileTranscript(inst, afterIndex))
 }
 
 // transcriptCache memoizes parsed turns per file so re-fetches (polling a live
@@ -803,6 +762,14 @@ func (s *Server) handleMobileSend(w http.ResponseWriter, r *http.Request) {
 	}
 
 	id := r.PathValue("id")
+
+	// A session on another machine: hand the text to that machine's deck, which
+	// owns restarting and delivering it there. See mobile_remote.go.
+	if remoteName, remoteID, isRemote := splitRemoteMobileID(id); isRemote {
+		s.sendToRemoteSession(w, r, remoteName, remoteID, text)
+		return
+	}
+
 	inst, err := s.loadMobileInstance(id)
 	if err != nil {
 		writeMobileError(w, http.StatusInternalServerError, "failed to load session")

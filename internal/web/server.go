@@ -58,14 +58,16 @@ func (c Config) confirmLinkOpen() bool {
 
 // Server wraps an HTTP server for Agent Deck web mode.
 type Server struct {
-	cfg         Config
-	httpServer  *http.Server
-	menuData    MenuDataLoader
-	push        pushServiceAPI
-	baseCtx     context.Context
-	cancelBase  context.CancelFunc
-	hookWatcher *session.StatusFileWatcher
-	onListening func()
+	cfg        Config
+	httpServer *http.Server
+	menuData   MenuDataLoader
+	// remoteMobile caches other machines' mobile rows. See mobile_remote.go.
+	remoteMobile remoteMobileCache
+	push         pushServiceAPI
+	baseCtx      context.Context
+	cancelBase   context.CancelFunc
+	hookWatcher  *session.StatusFileWatcher
+	onListening  func()
 
 	menuSubscribersMu sync.Mutex
 	menuSubscribers   map[chan struct{}]struct{}

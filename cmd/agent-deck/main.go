@@ -571,6 +571,12 @@ func main() {
 		case "overlay-snapshot":
 			handleOverlaySnapshot(profile, args[1:])
 			return
+		case "mobile-sessions":
+			handleMobileSessions(profile, args[1:])
+			return
+		case "mobile-transcript":
+			handleMobileTranscript(profile, args[1:])
+			return
 		case "remove", "rm":
 			handleRemove(profile, args[1:])
 			return
@@ -1715,7 +1721,7 @@ var commandRegistry = map[string]bool{
 	"hermes-hooks": true, "cursor-hooks": true, "tmux-hooks": true, "pi-hooks": true, "deepseek": true, "notify-daemon": true,
 	"run-task": true, "inbox": true, "msg": true, "feedback": true, "whats-new": true, "telemetry": true,
 	"debug-dump": true, "version": true, "--version": true, "-v": true,
-	"overlay-snapshot": true,
+	"overlay-snapshot": true, "mobile-sessions": true, "mobile-transcript": true,
 	"help": true, "--help": true, "-h": true, "completion": true,
 	"__complete": true,
 }
