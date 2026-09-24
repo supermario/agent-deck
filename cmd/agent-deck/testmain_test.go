@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -73,7 +74,8 @@ func runTestMain(m *testing.M) int {
 	// commands operate on their temp repos instead of the real repository.
 	testutil.UnsetGitRepoEnv()
 	if !isHelperProcess {
-		isolatePackageHome("agent-deck-cmd-tests-home-*")
+		cleanupPackageHome := isolatePackageHome("agent-deck-cmd-tests-home-*")
+		defer cleanupPackageHome()
 	}
 
 	// Isolate the tmux socket. Without this, cmd-level tests spawn tmux
@@ -106,7 +108,27 @@ func runTestMain(m *testing.M) int {
 	return code
 }
 
-func isolatePackageHome(pattern string) {
+// isolatePackageHome points HOME at a fresh temp dir and returns the cleanup
+// that removes it again.
+//
+// It used to return nothing and remove nothing, so every run of this package
+// left its home behind. Because HOME moves, Go also resolves its module and
+// build caches inside that throwaway dir, so each run wrote about a gigabyte
+// there as well: 216 of them, 37GB, had collected over ten days and filled the
+// disk, which failed builds with "no space left on device" and read as dozens
+// of unrelated test failures.
+//
+// Both halves are handled. The Go caches are pinned to wherever they already
+// were, so the throwaway home stays small and tests reuse the real cache
+// instead of refetching every module. And the removal makes the tree writable
+// first, because a module cache is read-only and a plain RemoveAll silently
+// fails on it, which is what let these survive even when something did try to
+// clean up.
+func isolatePackageHome(pattern string) func() {
+	// Resolved before HOME moves: afterwards these would point into the
+	// throwaway dir, which is the thing being avoided.
+	goModCache, goBuildCache := goCachePaths()
+
 	home, err := os.MkdirTemp("", pattern)
 	if err != nil {
 		panic(err)
@@ -120,6 +142,49 @@ func isolatePackageHome(pattern string) {
 	os.Unsetenv("XDG_DATA_HOME")
 	os.Unsetenv("XDG_CACHE_HOME")
 	os.Unsetenv("XDG_STATE_HOME")
+	if goModCache != "" {
+		os.Setenv("GOMODCACHE", goModCache)
+	}
+	if goBuildCache != "" {
+		os.Setenv("GOCACHE", goBuildCache)
+	}
+
+	return func() { removeTestHome(home) }
+}
+
+// goCachePaths asks the toolchain where its caches live. Empty strings when go
+// cannot be run, in which case the caches land in the throwaway home and the
+// cleanup below is what keeps them from piling up.
+func goCachePaths() (modCache, buildCache string) {
+	out, err := exec.Command("go", "env", "GOMODCACHE", "GOCACHE").Output()
+	if err != nil {
+		return "", ""
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(lines) < 2 {
+		return "", ""
+	}
+	return strings.TrimSpace(lines[0]), strings.TrimSpace(lines[1])
+}
+
+// removeTestHome deletes a throwaway home, making it writable first: anything
+// Go cached inside it is read-only, and RemoveAll gives up on that without
+// saying so.
+func removeTestHome(dir string) {
+	if dir == "" || dir == "/" {
+		return
+	}
+	if err := os.RemoveAll(dir); err == nil {
+		return
+	}
+	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		_ = os.Chmod(path, 0o700)
+		return nil
+	})
+	_ = os.RemoveAll(dir)
 }
 
 // cleanupTestSessions kills any tmux sessions created during testing.
