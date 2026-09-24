@@ -106,6 +106,13 @@ func (h *Home) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "enter":
 		selected := h.search.Selected()
 		if selected != nil {
+			// A remote result stands for a row under a remote header, not a
+			// session in h.instances, so it is located by remote+id.
+			if remoteName, remoteID, isRemote := splitRemoteSearchID(selected.ID); isRemote {
+				h.focusRemoteSearchResult(remoteName, remoteID)
+				h.search.Hide()
+				return h, nil
+			}
 			// Unfold the selected child's parent first so the jump lands on a
 			// visible row (#2631); the jump then expands groups and clears
 			// filters as needed (#2655).
@@ -218,7 +225,7 @@ func (h *Home) handleGlobalSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	// Check if user wants to switch to local search
 	if h.globalSearch.WantsSwitchToLocal() {
-		h.search.SetItems(h.instances)
+		h.search.SetItems(h.searchItems())
 		h.search.Show()
 	}
 

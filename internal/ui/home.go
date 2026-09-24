@@ -2711,7 +2711,7 @@ func (h *Home) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 					}
 				}
 			}
-			h.search.SetItems(h.instances)
+			h.search.SetItems(h.searchItems())
 
 			// Re-apply pending title changes that were lost during reload.
 			// This happens when a rename's save was skipped (isReloading=true)
@@ -2904,7 +2904,7 @@ func (h *Home) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// Add to existing group tree instead of rebuilding
 			h.groupTree.AddSession(msg.instance)
 			h.rebuildFlatItems()
-			h.search.SetItems(h.instances)
+			h.search.SetItems(h.searchItems())
 
 			// Auto-select the new session
 			for i, item := range h.flatItems {
@@ -3007,7 +3007,7 @@ func (h *Home) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// Add to existing group tree instead of rebuilding
 			h.groupTree.AddSession(msg.instance)
 			h.rebuildFlatItems()
-			h.search.SetItems(h.instances)
+			h.search.SetItems(h.searchItems())
 
 			// Auto-select the forked session
 			for i, item := range h.flatItems {
@@ -3102,7 +3102,7 @@ func (h *Home) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		h.rebuildFlatItems()
 		// Update search items
-		h.search.SetItems(h.instances)
+		h.search.SetItems(h.searchItems())
 		// Undoable: record the pending sweep before the row goes, so a crash
 		// after the delete still leaves it for the startup reconcile.
 		if deletedInstance != nil {
@@ -3230,7 +3230,7 @@ func (h *Home) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Add to group tree and rebuild
 		h.groupTree.AddSession(msg.instance)
 		h.rebuildFlatItems()
-		h.search.SetItems(h.instances)
+		h.search.SetItems(h.searchItems())
 
 		// Move cursor to restored session
 		for i, item := range h.flatItems {
@@ -4719,7 +4719,7 @@ func (h *Home) updateInner(msg tea.Msg) (tea.Model, tea.Cmd) {
 			h.groupTree.RemoveSession(inst)
 		}
 		h.rebuildFlatItems()
-		h.search.SetItems(h.instances)
+		h.search.SetItems(h.searchItems())
 
 		// Delete from database and save
 		cleanup, err := h.storage.DeleteInstanceDeferredCleanup(msg.sessionID)
@@ -6371,7 +6371,10 @@ func (h *Home) handleMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// The quick local title filter; Tab from it reaches Recall, and G
 		// opens Recall directly.
 		h.search.SetScopedGroup("")
-		h.search.SetItems(h.instances)
+		// Rebuild the list on open: remote sessions arrive from their own
+		// fetches, not from the local session events that otherwise
+		// refresh this.
+		h.search.SetItems(h.searchItems())
 		h.search.Show()
 		return h, nil
 
