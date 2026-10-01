@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -222,10 +223,28 @@ func (s *Server) fetchRemoteMobile(ctx context.Context, name string, rc session.
 func fetchRemoteMobileSessions(ctx context.Context, name string, rc session.RemoteConfig) ([]mobileSession, error) {
 	runner := session.NewSSHRunner(name, rc)
 	out, err := runner.Run(ctx, "mobile-sessions", "--json")
-	if err != nil {
-		return nil, err
+	if err == nil {
+		sessions, parseErr := parseRemoteMobileSessions(out, name)
+		if parseErr != nil {
+			return nil, parseErr
+		}
+		if sessions != nil {
+			return sessions, nil
+		}
 	}
-	return parseRemoteMobileSessions(out, name)
+	// No verb on that machine. A remote runs whatever version it updated
+	// itself to overnight, and the fleet cannot require this fork of all of
+	// them: when a work laptop took an official release, 21 sessions left the
+	// phone with no symptom beyond rows quietly missing. Stock commands give a
+	// thinner row (see mobile_remote_stock.go) and keep the machine present.
+	listOut, listErr := runner.Run(ctx, "list", "--json")
+	if listErr != nil {
+		if err != nil {
+			return nil, err
+		}
+		return nil, listErr
+	}
+	return parseRemoteListSessions(listOut, name, time.Now())
 }
 
 // parseRemoteMobileSessions decodes one remote's reply, stamps each row with
@@ -369,19 +388,33 @@ func (s *Server) serveRemoteTranscript(w http.ResponseWriter, r *http.Request, r
 	defer cancel()
 
 	out, err := runner.Run(ctx, args...)
-	if err != nil {
+	trimmed := strings.TrimSpace(string(out))
+	if err != nil || trimmed == "" || trimmed[0] != '{' {
+		// Same reasoning as the session list: a remote without the verb should
+		// still open, using only commands every version has.
+		after := 0
+		if afterIndex != "" {
+			if n, convErr := strconv.Atoi(afterIndex); convErr == nil {
+				after = n
+			}
+		}
+		resp, stockErr := remoteTranscriptFromStockCLI(ctx, runner, remoteName, remoteID, after)
+		if stockErr == nil {
+			resp.ID = remoteMobileID(remoteName, remoteID)
+			writeJSON(w, http.StatusOK, resp)
+			return
+		}
+		detail := stockErr
+		if err != nil {
+			detail = err
+		}
 		mobileLog.Debug("remote_transcript_failed",
-			slog.String("remote", remoteName), slog.String("error", err.Error()))
-		writeMobileError(w, http.StatusBadGateway, fmt.Sprintf("could not reach %s: %v", remoteName, err))
+			slog.String("remote", remoteName), slog.String("error", detail.Error()))
+		writeMobileError(w, http.StatusBadGateway, fmt.Sprintf("could not reach %s: %v", remoteName, detail))
 		return
 	}
 
 	var resp mobileTranscriptResponse
-	trimmed := strings.TrimSpace(string(out))
-	if trimmed == "" || trimmed[0] != '{' {
-		writeMobileError(w, http.StatusBadGateway, fmt.Sprintf("%s did not return a transcript", remoteName))
-		return
-	}
 	if err := json.Unmarshal([]byte(trimmed), &resp); err != nil {
 		writeMobileError(w, http.StatusBadGateway, fmt.Sprintf("could not read %s's transcript: %v", remoteName, err))
 		return
