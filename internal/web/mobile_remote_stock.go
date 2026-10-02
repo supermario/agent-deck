@@ -38,14 +38,13 @@ type remoteListRow struct {
 	Substate       string `json:"substate"`
 	Archived       bool   `json:"archived"`
 	LastActivityAt string `json:"last_activity_at"`
+	Path           string `json:"path"`
 }
 
-// parseRemoteListSessions turns a stock session listing into phone rows,
-// deriving idle time from last activity the way the local path derives it from
-// a transcript. The derivation is coarser: last activity moves when the session
-// is touched, not only when a turn completes, so a countdown built on it can
-// read a little young.
-func parseRemoteListSessions(out []byte, name string, now time.Time) ([]mobileSession, error) {
+// decodeRemoteListRows reads a stock session listing, dropping archived rows.
+// Shared by the phone and the desktop overlay, which need the same rows and
+// differ only in what they render from them.
+func decodeRemoteListRows(out []byte, name string) ([]remoteListRow, error) {
 	trimmed := strings.TrimSpace(string(out))
 	if trimmed == "" {
 		return nil, fmt.Errorf("empty session list from %s", name)
@@ -57,12 +56,28 @@ func parseRemoteListSessions(out []byte, name string, now time.Time) ([]mobileSe
 	if err := json.Unmarshal([]byte(trimmed), &rows); err != nil {
 		return nil, fmt.Errorf("parse session list from %s: %w", name, err)
 	}
+	live := make([]remoteListRow, 0, len(rows))
+	for _, row := range rows {
+		if !row.Archived {
+			live = append(live, row)
+		}
+	}
+	return live, nil
+}
+
+// parseRemoteListSessions turns a stock session listing into phone rows,
+// deriving idle time from last activity the way the local path derives it from
+// a transcript. The derivation is coarser: last activity moves when the session
+// is touched, not only when a turn completes, so a countdown built on it can
+// read a little young.
+func parseRemoteListSessions(out []byte, name string, now time.Time) ([]mobileSession, error) {
+	rows, err := decodeRemoteListRows(out, name)
+	if err != nil {
+		return nil, err
+	}
 
 	sessions := make([]mobileSession, 0, len(rows))
 	for _, row := range rows {
-		if row.Archived {
-			continue
-		}
 		m := mobileSession{
 			ID:          remoteMobileID(name, row.ID),
 			Title:       row.Title,
