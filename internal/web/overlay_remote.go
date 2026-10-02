@@ -95,7 +95,13 @@ func (o *overlayPusher) remoteOverlaySessions(ctx context.Context) []overlaySess
 }
 
 func (o *overlayPusher) fetchRemoteOverlay(ctx context.Context, name string, rc session.RemoteConfig) {
-	fetchCtx, cancel := context.WithTimeout(ctx, remoteOverlayTimeout)
+	// Detached from the push cycle, which is cancelled after 3s. This runs in
+	// its own goroutine precisely so the overlay does not wait for SSH, but it
+	// still inherited that 3s deadline, so a remote could only ever appear if
+	// it answered within a single push. A laptop across a VPN takes longer than
+	// that to answer at all, which is why one never showed up and the log only
+	// ever said "context canceled". remoteOverlayTimeout is the real bound.
+	fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), remoteOverlayTimeout)
 	defer cancel()
 
 	sessions, err := fetchRemoteOverlaySessions(fetchCtx, name, rc)
@@ -131,10 +137,21 @@ func (o *overlayPusher) fetchRemoteOverlay(ctx context.Context, name string, rc 
 func fetchRemoteOverlaySessions(ctx context.Context, name string, rc session.RemoteConfig) ([]overlaySession, error) {
 	runner := session.NewSSHRunner(name, rc)
 	out, err := runner.Run(ctx, "overlay-snapshot", "--json", "--max-idle", remoteOverlayMaxIdle.String())
-	if err != nil {
-		return nil, err
+	if err == nil {
+		sessions, parseErr := parseRemoteOverlaySessions(out, name)
+		if parseErr != nil {
+			return nil, parseErr
+		}
+		if sessions != nil {
+			return sessions, nil
+		}
 	}
-	return parseRemoteOverlaySessions(out, name)
+	// No snapshot command on that machine. A remote takes whatever release it
+	// updated itself to, so "until it is updated" is not a state the fleet
+	// recovers from on its own: the work laptop sat on an official build and
+	// its sessions were simply absent from the overlay. Stock output gives
+	// fewer fields and keeps the machine on screen (overlay_remote_stock.go).
+	return fetchRemoteOverlaySessionsStock(ctx, runner, name, time.Now())
 }
 
 // parseRemoteOverlaySessions decodes one remote's snapshot and relabels every
