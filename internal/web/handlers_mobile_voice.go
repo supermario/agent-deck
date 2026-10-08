@@ -5,6 +5,11 @@ package web
 //   GET /api/mobile/session/{id}/voice
 //       Extract the session's last assistant turn, hand it to the local voice
 //       server (OpenAI summary → OmniVoice TTS), and return {summary, audioFile}.
+//   POST /api/mobile/session/{id}/voice/say  {text}
+//       Speak the given text verbatim (no summary step) and return its audio
+//       file. This is what narrates a working session line by line: the agent's
+//       own status updates are already short, and summarizing each one would
+//       both reword it and add a round trip per line.
 //   GET /api/mobile/session/{id}/voice/audio?f=<key>.wav
 //       Proxy the generated wav from the voice server to the phone.
 //
@@ -173,6 +178,68 @@ func requestVoiceGeneration(text string) (*voiceGenResult, error) {
 		file = file[i+1:]
 	}
 	return &voiceGenResult{Summary: vr.Summary, AudioFile: file, Duration: vr.Duration, Voice: vr.Voice}, nil
+}
+
+// ---- POST /api/mobile/session/{id}/voice/say ----
+
+func (s *Server) handleMobileVoiceSay(w http.ResponseWriter, r *http.Request) {
+	if handledPreflight(w, r) {
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeMobileError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+
+	var req struct {
+		Text string `json:"text"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeMobileError(w, http.StatusBadRequest, "invalid body")
+		return
+	}
+	if strings.TrimSpace(req.Text) == "" {
+		writeMobileError(w, http.StatusBadRequest, "no text to speak")
+		return
+	}
+
+	gen, err := requestVoiceSpeech(req.Text)
+	if err != nil {
+		writeMobileError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"audioFile": gen.AudioFile,
+		"duration":  gen.Duration,
+	})
+}
+
+// requestVoiceSpeech reads text out as written, skipping the summary model.
+func requestVoiceSpeech(text string) (*voiceGenResult, error) {
+	reqBody, _ := json.Marshal(map[string]string{"text": text})
+	resp, err := voiceHTTPClient.Post(voiceServerBase+"/api/speak", "application/json", bytes.NewReader(reqBody))
+	if err != nil {
+		return nil, fmt.Errorf("voice server unavailable: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("voice server error: %s", strings.TrimSpace(string(body)))
+	}
+	var vr struct {
+		Text     string  `json:"text"`
+		URL      string  `json:"url"`
+		Duration float64 `json:"duration"`
+		Voice    string  `json:"voice"`
+	}
+	if json.Unmarshal(body, &vr) != nil || vr.URL == "" {
+		return nil, fmt.Errorf("bad voice server response")
+	}
+	file := vr.URL
+	if i := strings.LastIndex(file, "/"); i >= 0 {
+		file = file[i+1:]
+	}
+	return &voiceGenResult{Summary: vr.Text, AudioFile: file, Duration: vr.Duration, Voice: vr.Voice}, nil
 }
 
 // ---- GET /api/mobile/session/{id}/voice/audio?f=<key>.wav ----
