@@ -26,6 +26,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // voiceServerBase is the local voice_server.py (summary + OmniVoice TTS).
@@ -182,6 +183,12 @@ func requestVoiceGeneration(text string) (*voiceGenResult, error) {
 
 // ---- POST /api/mobile/session/{id}/voice/say ----
 
+// narrateVerbatimMax is the longest line on-the-go narration reads out as
+// written. Past it (in practice a turn's final reply, not a status line) the
+// text is a wall to sit through by ear, so it is summarised instead, by the
+// same summary path the Voice button uses, which comes back well inside this.
+const narrateVerbatimMax = 1000
+
 func (s *Server) handleMobileVoiceSay(w http.ResponseWriter, r *http.Request) {
 	if handledPreflight(w, r) {
 		return
@@ -203,14 +210,22 @@ func (s *Server) handleMobileVoiceSay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	gen, err := requestVoiceSpeech(req.Text)
+	summarized := utf8.RuneCountInString(strings.TrimSpace(req.Text)) > narrateVerbatimMax
+	var gen *voiceGenResult
+	var err error
+	if summarized {
+		gen, err = requestVoiceGeneration(req.Text)
+	} else {
+		gen, err = requestVoiceSpeech(req.Text)
+	}
 	if err != nil {
 		writeMobileError(w, http.StatusBadGateway, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"audioFile": gen.AudioFile,
-		"duration":  gen.Duration,
+		"audioFile":  gen.AudioFile,
+		"duration":   gen.Duration,
+		"summarized": summarized,
 	})
 }
 
