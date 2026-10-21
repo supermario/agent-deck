@@ -19,7 +19,7 @@ import (
 //
 // Read-only, and it needs no TUI or web server running.
 func handleMobileSessions(profile string, args []string) {
-	fs := flag.NewFlagSet("mobile-sessions", flag.ExitOnError)
+	fs := flag.NewFlagSet("mobile-sessions", flag.ContinueOnError)
 	jsonOutput := fs.Bool("json", true, "Output as JSON (the only supported format)")
 
 	fs.Usage = func() {
@@ -33,15 +33,15 @@ func handleMobileSessions(profile string, args []string) {
 		fmt.Println("  # the mobile backend then runs this over SSH every few seconds")
 	}
 
-	if err := fs.Parse(args); err != nil {
-		os.Exit(1)
+	if err := parseCLIFlags(fs, args); err != nil {
+		exitCLI(1)
 	}
 	_ = jsonOutput
 
 	out, err := web.BuildMobileSessionsJSON(profile)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+		exitCLI(1)
 	}
 	fmt.Println(string(out))
 }

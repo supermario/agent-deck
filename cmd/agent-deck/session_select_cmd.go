@@ -15,7 +15,7 @@ import (
 // Unix socket. The TUI will detach from any current session and switch to the
 // specified session.
 func handleSessionSelect(profile string, args []string) {
-	fs := flag.NewFlagSet("session select", flag.ExitOnError)
+	fs := flag.NewFlagSet("session select", flag.ContinueOnError)
 
 	fs.Usage = func() {
 		fmt.Println("Usage: agent-deck session select <id|title>")
@@ -33,14 +33,14 @@ func handleSessionSelect(profile string, args []string) {
 		fmt.Println("  agent-deck -p work session select my-project")
 	}
 
-	if err := fs.Parse(args); err != nil {
-		os.Exit(1)
+	if err := parseCLIFlags(fs, args); err != nil {
+		exitCLI(1)
 	}
 
 	identifier := fs.Arg(0)
 	if identifier == "" {
 		fs.Usage()
-		os.Exit(1)
+		exitCLI(1)
 	}
 
 	effectiveProfile := session.GetEffectiveProfile(profile)
@@ -50,7 +50,7 @@ func handleSessionSelect(profile string, args []string) {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: cannot connect to running TUI (socket %s): %v\n", socketPath, err)
 		fmt.Fprintln(os.Stderr, "Is agent-deck running?")
-		os.Exit(1)
+		exitCLI(1)
 	}
 	defer conn.Close()
 
@@ -58,7 +58,7 @@ func handleSessionSelect(profile string, args []string) {
 	_, err = fmt.Fprintf(conn, "select %s\n", identifier)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: failed to send command: %v\n", err)
-		os.Exit(1)
+		exitCLI(1)
 	}
 
 	// Read response
@@ -69,10 +69,10 @@ func handleSessionSelect(profile string, args []string) {
 			fmt.Printf("Sent select command for: %s\n", identifier)
 		} else {
 			fmt.Fprintf(os.Stderr, "Error from TUI: %s\n", resp)
-			os.Exit(1)
+			exitCLI(1)
 		}
 	} else {
 		fmt.Fprintln(os.Stderr, "Error: no response from TUI")
-		os.Exit(1)
+		exitCLI(1)
 	}
 }

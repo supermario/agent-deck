@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -16,6 +15,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/asheshgoplani/agent-deck/internal/session"
+	"github.com/asheshgoplani/agent-deck/internal/tmux"
 )
 
 // IPCSelectMsg is sent via p.Send() when an IPC client requests session selection.
@@ -174,16 +174,11 @@ func (s *IPCServer) forceDetachCurrent() {
 	// Determine socket name for the tmux command
 	socketName := s.home.getAttachedTmuxSocket()
 
-	var args []string
-	if socketName != "" {
-		args = append(args, "-L", socketName)
-	}
-	args = append(args, "detach-client", "-s", tmuxName)
-
-	// #nosec G204 -- "tmux" is a fixed binary; args are internal.
+	// Through tmux.ExecContext so the -L socket plumbing (and the test-binary
+	// isolation guard) lives in one place, as for every other tmux spawn.
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "tmux", args...)
+	cmd := tmux.ExecContext(ctx, socketName, "detach-client", "-s", tmuxName)
 	if err := cmd.Run(); err != nil {
 		uiLog.Warn("ipc_force_detach_failed",
 			slog.String("session", tmuxName),

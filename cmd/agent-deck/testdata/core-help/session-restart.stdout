@@ -25,6 +25,8 @@ Options:
     	Restart all active sessions
   -env value
     	Environment variable in KEY=VALUE format for the restarted process (can be repeated)
+  -except string
+    	Comma-separated list of session IDs or titles to skip (use with --all)
   -force
     	Restart even if the session is already healthy and fresh (bypasses issue #30 guard)
   -if-idle
@@ -40,3 +42,4 @@ Examples:
   agent-deck session restart my-project --env API_URL=https://api.example.com
   agent-deck session restart my-project --env FOO=one --env BAR=two
   agent-deck session restart --all
+  agent-deck session restart --all --except launcher,home

@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/asheshgoplani/agent-deck/internal/tmux"
 	"github.com/gorilla/websocket"
 )
 
@@ -136,7 +137,9 @@ func (s *Server) handleMobileTerminal(w http.ResponseWriter, r *http.Request) {
 // be read (session gone). No tmux client is created - this is a pure display
 // read that cannot affect the running session's size or input.
 func capturePaneTail(tmuxSession, tmuxSocket string, n int) (string, bool) {
-	out, err := tmuxCommand(tmuxSocket, "capture-pane", "-p", "-t", tmuxSession).Output()
+	// Bounded: this runs a few times a second per viewer, and a tmux client
+	// that has leaked its fd table would otherwise block it forever.
+	out, err := tmux.OutputBounded(tmuxSocket, "capture-pane", "-p", "-t", tmuxSession)
 	if err != nil {
 		return "", false
 	}

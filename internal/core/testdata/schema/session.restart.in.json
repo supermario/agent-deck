@@ -15,6 +15,13 @@
         "type": "string"
       }
     },
+    "except": {
+      "description": "Session ids or titles to leave alone; with all",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "force": {
       "description": "Restart even if the session is healthy and fresh",
       "type": "boolean"

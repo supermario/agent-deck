@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/asheshgoplani/agent-deck/internal/core"
 	"github.com/asheshgoplani/agent-deck/internal/session"
@@ -203,6 +204,7 @@ func cliSessionRestart(profile string, args []string) {
 	ifIdle := fs.Bool("if-idle", false, "Restart only if the session is idle at an empty prompt, checked under the send lock (skipped otherwise); a conductor gets no recovery turn")
 	envFlags := newEnvVarFlags()
 	fs.Var(envFlags, "env", "Environment variable in KEY=VALUE format for the restarted process (can be repeated)")
+	except := fs.String("except", "", "Comma-separated list of session IDs or titles to skip (use with --all)")
 
 	fs.Usage = func() {
 		fmt.Println("Usage: agent-deck session restart [id|title] [options]")
@@ -235,6 +237,7 @@ func cliSessionRestart(profile string, args []string) {
 		fmt.Println("  agent-deck session restart my-project --env API_URL=https://api.example.com")
 		fmt.Println("  agent-deck session restart my-project --env FOO=one --env BAR=two")
 		fmt.Println("  agent-deck session restart --all")
+		fmt.Println("  agent-deck session restart --all --except launcher,home")
 	}
 
 	if err := parseCLIFlags(fs, normalizeArgs(fs, args)); err != nil {
@@ -259,6 +262,7 @@ func cliSessionRestart(profile string, args []string) {
 		Force:   *force,
 		Env:     envFlags.Map(),
 		IfIdle:  *ifIdle,
+		Except:  strings.Split(*except, ","),
 	}, func(ev core.Event) {
 		if !human {
 			return
