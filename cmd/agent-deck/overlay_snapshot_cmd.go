@@ -15,7 +15,7 @@ import (
 // stored session state plus this machine's own panes and transcripts, which is
 // exactly why the controller cannot derive them itself.
 func handleOverlaySnapshot(profile string, args []string) {
-	fs := flag.NewFlagSet("overlay-snapshot", flag.ExitOnError)
+	fs := flag.NewFlagSet("overlay-snapshot", flag.ContinueOnError)
 	jsonOutput := fs.Bool("json", true, "Output as JSON (the only supported format)")
 	explain := fs.Bool("explain", false, "Also report, on stderr, what was kept and dropped")
 	maxIdle := fs.Duration("max-idle", 0, "Include sessions idle up to this long (default: the tool's cache TTL plus an hour)")
@@ -32,8 +32,8 @@ func handleOverlaySnapshot(profile string, args []string) {
 		fmt.Println("  # the controller then runs this over SSH every few seconds")
 	}
 
-	if err := fs.Parse(args); err != nil {
-		os.Exit(1)
+	if err := parseCLIFlags(fs, args); err != nil {
+		exitCLI(1)
 	}
 	_ = jsonOutput
 
@@ -44,7 +44,7 @@ func handleOverlaySnapshot(profile string, args []string) {
 	out, err := build(profile, *maxIdle)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+		exitCLI(1)
 	}
 	fmt.Println(string(out))
 	if *explain {

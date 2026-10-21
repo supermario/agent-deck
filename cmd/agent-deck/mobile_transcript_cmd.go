@@ -18,7 +18,7 @@ import (
 //
 // Read-only, and it needs no TUI or web server running.
 func handleMobileTranscript(profile string, args []string) {
-	fs := flag.NewFlagSet("mobile-transcript", flag.ExitOnError)
+	fs := flag.NewFlagSet("mobile-transcript", flag.ContinueOnError)
 	after := fs.Int("after", 0, "Only return turns after this index (0 = the whole conversation)")
 
 	fs.Usage = func() {
@@ -29,19 +29,19 @@ func handleMobileTranscript(profile string, args []string) {
 		fmt.Println("which is how a live conversation is followed without refetching it.")
 	}
 
-	if err := fs.Parse(args); err != nil {
-		os.Exit(1)
+	if err := parseCLIFlags(fs, args); err != nil {
+		exitCLI(1)
 	}
 	id := fs.Arg(0)
 	if id == "" {
 		fs.Usage()
-		os.Exit(2)
+		exitCLI(2)
 	}
 
 	out, err := web.BuildMobileTranscriptJSON(profile, id, *after)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+		exitCLI(1)
 	}
 	fmt.Println(string(out))
 }

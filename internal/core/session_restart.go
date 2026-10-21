@@ -24,6 +24,7 @@ type SessionRestartIn struct {
 	IfIdle    bool              `json:"if_idle,omitempty" doc:"Restart only if the session is still idle at an empty prompt, checked under the send lock"`
 	IfStopped bool              `json:"if_stopped,omitempty" doc:"Refuse to restart a queued session or one with a live pane"`
 	Fresh     bool              `json:"fresh,omitempty" doc:"Start a new conversation in a stopped session with a saved conversation"`
+	Except    []string          `json:"except,omitempty" doc:"Session ids or titles to leave alone; with all"`
 }
 
 // SessionRestartOut is the output of session.restart. A single restart fills
@@ -172,11 +173,24 @@ func (deps Deps) sessionRestart(ctx context.Context, in SessionRestartIn) (Sessi
 // restartAll restarts every active session through session.BootSweep, which
 // paces boots, skips auth-held sessions and trips on repeated auth deaths.
 func (d *sessionData) restartAll(ctx context.Context, in SessionRestartIn) (*RestartAllOut, error) {
+	// Except names sessions to leave running: a launcher or a home session
+	// that should survive a fleet-wide restart. Matched by id or title.
+	except := make(map[string]bool, len(in.Except))
+	for _, e := range in.Except {
+		if e = strings.TrimSpace(e); e != "" {
+			except[e] = true
+		}
+	}
 	var active []*session.Instance
 	for _, inst := range d.instances {
-		if inst.Exists() {
-			active = append(active, inst)
+		if !inst.Exists() {
+			continue
 		}
+		if except[inst.ID] || except[inst.Title] {
+			Emit(ctx, Event{Kind: EventRestartSkipped, ID: inst.ID, Title: inst.Title, Message: "excluded"})
+			continue
+		}
+		active = append(active, inst)
 	}
 	if len(active) == 0 {
 		return nil, Errorf(CodeNoActive, "no active sessions to restart")

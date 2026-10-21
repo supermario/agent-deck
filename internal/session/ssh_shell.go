@@ -4,10 +4,11 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os"
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/asheshgoplani/agent-deck/internal/sshcontrol"
 )
 
 // RunShell executes a plain shell command on the remote, rather than an
@@ -35,7 +36,8 @@ func (r *SSHRunner) RunShell(ctx context.Context, command string) ([]byte, error
 	if err := ValidateSSHHost(r.Host); err != nil {
 		return nil, err
 	}
-	_ = os.MkdirAll(sshControlDir, 0700)
+	// Resolve (and create) the per-user ControlPath dir the base args use.
+	_ = sshcontrol.Dir()
 
 	cmd := exec.CommandContext(ctx, "ssh", r.sshBaseArgs(command)...)
 	var stdout, stderr bytes.Buffer
