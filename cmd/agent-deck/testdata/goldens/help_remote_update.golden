@@ -1,4 +1,4 @@
-Usage: agent-deck remote update [name | --all]
+Usage: agent-deck remote update [name | --all] [--local-binary]
 
 Updates every remote that is older than this controller (<VERSION>) when no name is given.
 Exit status is 1 when any remote failed.
@@ -16,3 +16,11 @@ Options:
         Install or migrate each remote's own update timer instead of updating its binary
   --json
         Output every result as JSON
+  --no-restart-headless
+        With --local-binary, leave the remote's headless processes
+        (remote-agent, web --no-tui) running the previous binary.
+        They are restarted by default; interactive sessions never are.
+  --local-binary
+        Upload this controller's own binary instead of downloading a release.
+        Only to a remote of the same OS/arch, and without any version
+        comparison: this is how a local or fork build reaches a remote.
