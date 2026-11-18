@@ -99,7 +99,11 @@ func readUsage() map[string]usageOut {
 		if json.Unmarshal(data, &uf) != nil {
 			continue
 		}
-		if uf.CapturedAt > 0 && now-uf.CapturedAt > 6*3600 {
+		// Keep a stale reading for up to a week (the longest window) rather
+		// than dropping it: the overlay greys it out by captured_at, so a
+		// poller that has stopped succeeding stays visible instead of
+		// silently removing the row.
+		if uf.CapturedAt > 0 && now-uf.CapturedAt > 7*24*3600 {
 			continue
 		}
 		o := usageOut{
