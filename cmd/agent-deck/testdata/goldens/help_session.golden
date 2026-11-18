@@ -44,6 +44,7 @@ Commands:
   search <query>          Search message content across Claude sessions
   metrics <id>|--all      Per-session eval numbers from the local event journal (--json, --since)
   annotate <id>|--self    Record durable hints/tags (purpose, ticket, why, decision, outcome) for recall
+  select <id|title>       Tell running TUI to switch to a session (via IPC)
   set-parent <id> <parent>  Link session as sub-session of parent
   unset-parent <id>       Remove sub-session link
   update <id> --no-parent          Alias for unset-parent <id>
