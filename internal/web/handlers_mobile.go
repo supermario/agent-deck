@@ -76,6 +76,12 @@ type mobileTranscriptResponse struct {
 	Status string       `json:"status"`
 	Turns  []mobileTurn `json:"turns"` // when afterIndex is given, only turns after it
 	Total  int          `json:"total"` // total turn count on the server (for incremental sync)
+	// Offset is the index of Turns[0] when the response is a window (the
+	// phone asked for tailUsers). 0 for the whole transcript or a delta.
+	Offset int `json:"offset,omitempty"`
+	// Activity is what the agent is doing now, from its hooks and the
+	// transcript tail. Omitted by decks that predate it.
+	Activity *mobileActivity `json:"activity,omitempty"`
 
 	// Latest real assistant call, for the phone's "Opus 5 1M 46%" readout.
 	// Always computed over the whole transcript, even for an afterIndex delta,
@@ -339,11 +345,18 @@ func (s *Server) handleMobileTranscript(w http.ResponseWriter, r *http.Request) 
 
 	// afterIndex is parsed before the remote branch so it can be forwarded.
 	afterIndexParam := r.URL.Query().Get("afterIndex")
+	// tailUsers and before ask for a window (see mobile_window.go). Applied
+	// here, after the remote hop, so a remote on any build is windowed too.
+	tailUsers := queryInt(r, "tailUsers")
+	before := queryInt(r, "before")
+	window := func(resp *mobileTranscriptResponse) {
+		applyMobileWindow(resp, queryInt(r, "afterIndex"), before, tailUsers)
+	}
 
 	// A session on another machine: ask that machine for the same response it
 	// would serve itself. See mobile_remote.go.
 	if remoteName, remoteID, isRemote := splitRemoteMobileID(id); isRemote {
-		s.serveRemoteTranscript(w, r, remoteName, remoteID, afterIndexParam)
+		s.serveRemoteTranscript(w, r, remoteName, remoteID, afterIndexParam, window)
 		return
 	}
 
@@ -372,7 +385,18 @@ func (s *Server) handleMobileTranscript(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	writeJSON(w, http.StatusOK, buildMobileTranscript(inst, afterIndex))
+	resp := buildMobileTranscript(inst, afterIndex)
+	window(&resp)
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// queryInt reads a non-negative integer query parameter, 0 when absent or bad.
+func queryInt(r *http.Request, key string) int {
+	n, err := strconv.Atoi(r.URL.Query().Get(key))
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
 }
 
 // transcriptCache memoizes parsed turns per file so re-fetches (polling a live
@@ -539,16 +563,29 @@ func parseTurnLine(line []byte) (mobileTurn, bool) {
 		return mobileTurn{}, false
 	}
 	var hdr struct {
-		Type        string          `json:"type"`
-		Timestamp   string          `json:"timestamp"`
-		IsSidechain bool            `json:"isSidechain"`
-		Message     json.RawMessage `json:"message"`
+		Type             string          `json:"type"`
+		Timestamp        string          `json:"timestamp"`
+		IsSidechain      bool            `json:"isSidechain"`
+		IsCompactSummary bool            `json:"isCompactSummary"`
+		Message          json.RawMessage `json:"message"`
 	}
 	if err := json.Unmarshal(line, &hdr); err != nil {
 		return mobileTurn{}, false
 	}
 	if hdr.IsSidechain || len(hdr.Message) == 0 {
 		return mobileTurn{}, false
+	}
+	// Only user and assistant records are conversation. Newer Claude Code also
+	// writes records such as "api-request-blob" that carry a message (a copy
+	// of a request, compaction summary included) but were never a turn.
+	if hdr.Type != "" && hdr.Type != "user" && hdr.Type != "assistant" {
+		return mobileTurn{}, false
+	}
+	// A compaction writes its summary back as a "user" message tens of KB
+	// long. Claude Code shows it as one "conversation compacted" line, and so
+	// does the phone: a marker turn with no text.
+	if hdr.IsCompactSummary {
+		return compactTurn(hdr.Timestamp), true
 	}
 	var msg struct {
 		Role    string          `json:"role"`

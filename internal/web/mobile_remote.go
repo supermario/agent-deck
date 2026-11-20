@@ -313,6 +313,7 @@ func buildMobileTranscript(inst *session.Instance, afterIndex int) mobileTranscr
 
 	all, meta := cachedTranscript(path, inst.Tool)
 	resp.Total = len(all)
+	resp.Activity = buildMobileActivity(inst, all)
 	if meta.ModelID != "" {
 		resp.Model = modelDisplayName(meta.ModelID)
 		resp.ContextTokens = meta.ContextTokens
@@ -372,7 +373,7 @@ func BuildMobileTranscriptJSON(profile, id string, afterIndex int) ([]byte, erro
 // This one does block on SSH, unlike the session list. Opening a conversation
 // is a deliberate act with a spinner behind it, and answering it from a cache
 // would mean showing a conversation that has since moved on.
-func (s *Server) serveRemoteTranscript(w http.ResponseWriter, r *http.Request, remoteName, remoteID, afterIndex string) {
+func (s *Server) serveRemoteTranscript(w http.ResponseWriter, r *http.Request, remoteName, remoteID, afterIndex string, window func(*mobileTranscriptResponse)) {
 	runner, err := remoteRunnerFor(remoteName)
 	if err != nil {
 		writeMobileError(w, http.StatusNotFound, err.Error())
@@ -401,6 +402,8 @@ func (s *Server) serveRemoteTranscript(w http.ResponseWriter, r *http.Request, r
 		resp, stockErr := remoteTranscriptFromStockCLI(ctx, runner, remoteName, remoteID, after)
 		if stockErr == nil {
 			resp.ID = remoteMobileID(remoteName, remoteID)
+			resp.Turns = markCompactions(resp.Turns)
+			window(&resp)
 			writeJSON(w, http.StatusOK, resp)
 			return
 		}
@@ -422,6 +425,8 @@ func (s *Server) serveRemoteTranscript(w http.ResponseWriter, r *http.Request, r
 	// The phone addresses this conversation by the id it asked with, so the id
 	// that comes back has to be the addressable one, not the remote's local one.
 	resp.ID = remoteMobileID(remoteName, resp.ID)
+	resp.Turns = markCompactions(resp.Turns)
+	window(&resp)
 	writeJSON(w, http.StatusOK, resp)
 }
 
