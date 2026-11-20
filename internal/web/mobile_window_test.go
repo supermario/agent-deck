@@ -49,3 +49,14 @@ func TestRequestBlobIsNotATurn(t *testing.T) {
 		t.Fatal("an api-request-blob record must not become a turn")
 	}
 }
+
+func TestAttentionConductorsAreNeverPushed(t *testing.T) {
+	for _, title := range []string{"conductor-attention-work", "conductor-attention-personal", "conductor-attention-work (wbtmbp)"} {
+		if !silentVoiceSession(title) {
+			t.Errorf("%q should not push", title)
+		}
+	}
+	if silentVoiceSession("Bento-agentdeck-mobile") {
+		t.Error("an ordinary session should still push")
+	}
+}

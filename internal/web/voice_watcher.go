@@ -59,7 +59,7 @@ func (s *Server) voiceWatchTick(seen map[string]string) {
 			continue
 		}
 		se := item.Session
-		if !session.IsClaudeCompatible(se.Tool) {
+		if !session.IsClaudeCompatible(se.Tool) || silentVoiceSession(se.Title) {
 			continue
 		}
 		// Fire only on a genuine hand-back: waiting (needs input) or idle
@@ -91,6 +91,13 @@ func (s *Server) voiceWatchTick(seen map[string]string) {
 		seen[se.ID] = key
 		go s.deliverVoiceSummary(se.ID, se.Title, text, key)
 	}
+}
+
+// silentVoiceSession reports sessions whose turns never warrant a push: the
+// attention conductors (conductor-attention-work, -personal) finish a turn
+// every few minutes doing bookkeeping nobody needs to hear about.
+func silentVoiceSession(title string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(title)), "conductor-attention")
 }
 
 // deliverVoiceSummary generates the summary+audio for a completed turn, caches
