@@ -117,10 +117,13 @@ func buildMobileActivity(inst *session.Instance, all []mobileTurn) *mobileActivi
 		}
 	}
 	act := &mobileActivity{State: "idle", AtMs: atMs}
-	switch status {
-	case "running":
+	// agent-deck says "waiting" for any finished turn (its "your move"), so
+	// only a permission prompt counts as the agent waiting on Mario; a turn
+	// that simply ended is idle.
+	switch {
+	case status == "running":
 		act.State = "working"
-	case "waiting":
+	case status == "waiting" && ok && hs.Event == "PermissionRequest":
 		act.State = "waiting"
 	default:
 		return act
