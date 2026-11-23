@@ -7,3 +7,5 @@ package web
 func machineWantsPush() (bool, string) {
 	return true, "non-darwin"
 }
+
+func machineOnBattery() bool { return false }
