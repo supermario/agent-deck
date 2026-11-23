@@ -7,7 +7,7 @@ package web
 //
 // Gated on presence: proactive summaries+pushes only fire when the Mac is
 // "away" (screen locked or lid closed/clamshell). While unlocked at the desk we
-// suppress them - the user is right there. Set AGENTDECK_VOICE_IGNORE_LOCK=1 to
+// suppress them - the user is right there. Nothing is generated on battery. Set AGENTDECK_VOICE_IGNORE_LOCK=1 to
 // bypass the gate (e.g. testing a push while sitting at the desk).
 
 import (
@@ -206,6 +206,17 @@ func silentVoiceSession(title string) bool {
 // it (so the phone can fetch it without regenerating), and pushes it. Runs in
 // its own goroutine (generation takes seconds).
 func (s *Server) deliverVoiceSummary(sessionID, title, text, turnKey string) {
+	// Generating a summary runs the OmniVoice model on this Mac, which is
+	// heavy: never on battery (a closed lid on battery also reads as "away",
+	// so this fired all through a flight). The turn is still marked handled,
+	// so plugging back in doesn't replay it. AGENTDECK_VOICE_ON_BATTERY=1
+	// allows it anyway.
+	if machineOnBattery() && os.Getenv("AGENTDECK_VOICE_ON_BATTERY") != "1" {
+		voiceLog.Info("voice_push_suppressed",
+			slog.String("session", sessionID),
+			slog.String("reason", "on battery"))
+		return
+	}
 	if os.Getenv("AGENTDECK_VOICE_IGNORE_LOCK") != "1" {
 		if want, reason := machineWantsPush(); !want {
 			voiceLog.Info("voice_push_suppressed",
