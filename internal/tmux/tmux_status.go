@@ -1257,6 +1257,13 @@ func (s *Session) hasBusyIndicatorResolved(content string) bool {
 	if tool == "pi" {
 		spinnerContent = piLiveSpinnerContent(content, spinnerChars)
 	}
+	// Claude: only the bottom of the pane can hold the live spinner. A
+	// spinner line further up, or above a finished turn's summary, is
+	// scrollback (often another pane quoted in tool output) and must not
+	// pin an idle session to running.
+	if strings.EqualFold(tool, "claude") {
+		spinnerContent = claudeLiveSpinnerContent(content)
+	}
 	char, spinnerLine, found := findSpinnerInContent(spinnerContent, spinnerChars)
 
 	// Get or create spinner tracker
