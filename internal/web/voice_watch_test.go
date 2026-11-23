@@ -75,3 +75,16 @@ func TestVoiceWatchIdleTakesNoSnapshot(t *testing.T) {
 		t.Fatalf("after a transcript change: %d snapshots, want 1", got)
 	}
 }
+
+func TestSharedSnapshotCallersGetTheirOwnRows(t *testing.T) {
+	loader := &countingLoader{snap: &MenuSnapshot{Items: []MenuItem{{
+		Type: MenuItemTypeSession, Session: &MenuSession{ID: "s1", Status: "running"},
+	}}}}
+	shared := newSharedSnapshot(loader, time.Minute)
+	a, _ := shared.LoadMenuSnapshot()
+	a.Items[0].Session.Status = "waiting"
+	b, _ := shared.LoadMenuSnapshot()
+	if b.Items[0].Session.Status != "running" {
+		t.Fatalf("a caller's change leaked into the shared snapshot: %q", b.Items[0].Session.Status)
+	}
+}
