@@ -150,7 +150,13 @@ func (s *Server) handleMobileSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sessions, err := buildMobileSessions(s.menuData, s.hookStatusLoader)
+	// Through the shared snapshot: the phone and iPad poll this every few
+	// seconds, and each fresh load probes tmux for every session.
+	loader := MenuDataLoader(s.menuData)
+	if s.background != nil {
+		loader = s.background
+	}
+	sessions, err := buildMobileSessions(loader, s.hookStatusLoader)
 	if err != nil {
 		writeMobileError(w, http.StatusInternalServerError, "failed to load sessions")
 		return
