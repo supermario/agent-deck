@@ -198,6 +198,7 @@ func (i *Instance) publishClaudeContinuedInRebind(sessionID string, detectedAt t
 	i.mu.Lock()
 	i.linkedClaudeSessionID = sessionID
 	i.mu.Unlock()
+	rememberClaudeLink(i.ID, sessionID)
 }
 
 // continuedInSuccessor returns the continuedInSessionId of the transcript's
