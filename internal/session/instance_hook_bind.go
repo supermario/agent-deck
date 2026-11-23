@@ -1170,6 +1170,7 @@ func (i *Instance) bindClaudeSessionFromHook(sessionID, hookSource, hookEvent, a
 			slog.String("error", err.Error()))
 	default:
 		i.linkedClaudeSessionID = sessionID
+		rememberClaudeLink(i.ID, sessionID)
 	}
 
 	// A conversation has one owner, and this hook payload just proved it is
@@ -1213,6 +1214,12 @@ func (i *Instance) confirmClaudeSessionLink(sessionID, hookSource string) {
 	if sessionID == "" || i.linkedClaudeSessionID == sessionID {
 		return
 	}
+	// A rebuilt instance (the headless web service reloads them every
+	// snapshot) has no marker yet, but this process may have written the row.
+	if claudeLinkRecorded(i.ID, sessionID) {
+		i.linkedClaudeSessionID = sessionID
+		return
+	}
 	if err := i.withOwningStateDB(func(db *statedb.StateDB) error {
 		return db.UpsertSessionLink(i.ID, "claude", sessionID, "", true)
 	}); errors.Is(err, errNoStateDB) {
@@ -1226,6 +1233,7 @@ func (i *Instance) confirmClaudeSessionLink(sessionID, hookSource string) {
 		return
 	}
 	i.linkedClaudeSessionID = sessionID
+	rememberClaudeLink(i.ID, sessionID)
 }
 
 // retractClaudeCandidateLink drops the recall session_links row of a
@@ -1252,6 +1260,7 @@ func (i *Instance) retractClaudeCandidateLink(candidate string) {
 	if i.linkedClaudeSessionID == candidate {
 		i.linkedClaudeSessionID = ""
 	}
+	forgetClaudeLink(i.ID, candidate)
 }
 
 // UpdateClaudeSessionsWithDedup clears duplicate Claude session IDs across instances.
