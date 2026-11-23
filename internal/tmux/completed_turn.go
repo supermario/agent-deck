@@ -190,3 +190,30 @@ func (s *Session) CachedCompletedTurnSample() (idle bool, sampledAt time.Time) {
 	defer s.mu.Unlock()
 	return s.completedTurnIdle, s.completedTurnSampledAt
 }
+
+// claudeLiveSpinnerWindow is how many lines from the bottom of a Claude pane
+// can hold the live spinner: it sits just above the input box, under which
+// Claude draws only its footer (rules, status and mode lines, background
+// agent rows). Same window as the busy-pattern scan in hasBusyIndicatorResolved.
+const claudeLiveSpinnerWindow = 25
+
+// claudeLiveSpinnerContent returns the part of a Claude pane where a live
+// spinner can be: the bottom claudeLiveSpinnerWindow lines, cut below the
+// last completed-turn summary ("✻ Cogitated for 5s · done 9:00 am").
+//
+// The whole-pane spinner scan (findSpinnerInContent, widened for pi's banner)
+// otherwise reads any spinner-led line in scrollback as live work. A
+// conductor that captures another session's pane into its tool output leaves
+// "✢ Slithering… (2m 41s · ↓ 8.7k tokens · thinking)" on screen, which kept
+// the idle conductor "running" for hours and made --defer-if-busy time out.
+// Anything above a finished turn's summary belongs to that finished turn.
+func claudeLiveSpinnerContent(content string) string {
+	lines := lastNLines(content, claudeLiveSpinnerWindow)
+	for i := len(lines) - 1; i >= 0; i-- {
+		if isClaudeCompletedTurnLine(strings.TrimSpace(StripANSI(lines[i]))) {
+			lines = lines[i+1:]
+			break
+		}
+	}
+	return strings.Join(lines, "\n")
+}
