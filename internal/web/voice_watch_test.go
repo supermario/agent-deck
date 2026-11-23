@@ -1,0 +1,77 @@
+package web
+
+import (
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+type countingLoader struct {
+	calls atomic.Int32
+	snap  *MenuSnapshot
+}
+
+func (l *countingLoader) LoadMenuSnapshot() (*MenuSnapshot, error) {
+	l.calls.Add(1)
+	return l.snap, nil
+}
+
+func TestSharedSnapshotReusesWithinTTL(t *testing.T) {
+	loader := &countingLoader{snap: &MenuSnapshot{}}
+	shared := newSharedSnapshot(loader, 4*time.Second)
+	now := time.Unix(1000, 0)
+	shared.now = func() time.Time { return now }
+
+	for i := 0; i < 3; i++ {
+		if _, err := shared.LoadMenuSnapshot(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := loader.calls.Load(); got != 1 {
+		t.Fatalf("loads within ttl = %d, want 1", got)
+	}
+	now = now.Add(5 * time.Second)
+	_, _ = shared.LoadMenuSnapshot()
+	if got := loader.calls.Load(); got != 2 {
+		t.Fatalf("loads after ttl = %d, want 2", got)
+	}
+}
+
+// With nothing changing, the voice watcher must not take a snapshot (each one
+// probes tmux for every session) between full scans.
+func TestVoiceWatchIdleTakesNoSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "t.jsonl")
+	if err := os.WriteFile(path, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loader := &countingLoader{snap: &MenuSnapshot{Items: []MenuItem{{
+		Type:    MenuItemTypeSession,
+		Session: &MenuSession{ID: "s1", Title: "work", Tool: "claude", ClaudeSessionID: "c1", Status: "running"},
+	}}}}
+	s := &Server{menuData: loader}
+	w := newVoiceWatch()
+	w.paths["s1"] = path
+	w.lookedUp["s1"] = "c1"
+
+	start := time.Unix(1000, 0)
+	s.voiceWatchTick(w, start) // first tick is a full scan
+	base := loader.calls.Load()
+	for i := 1; i <= 10; i++ {
+		s.voiceWatchTick(w, start.Add(time.Duration(i)*4*time.Second))
+	}
+	if got := loader.calls.Load() - base; got != 0 {
+		t.Fatalf("idle ticks took %d snapshots, want 0", got)
+	}
+
+	// A transcript write makes the next tick look.
+	if err := os.WriteFile(path, []byte("{}\n{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.voiceWatchTick(w, start.Add(48*time.Second))
+	if got := loader.calls.Load() - base; got != 1 {
+		t.Fatalf("after a transcript change: %d snapshots, want 1", got)
+	}
+}

@@ -32,7 +32,7 @@ func voiceAutoEnabled() bool {
 // startVoiceWatcher launches the background poller. Cancel ctx to stop.
 func (s *Server) startVoiceWatcher(ctx context.Context) {
 	go func() {
-		seen := map[string]string{} // sessionID -> last handled turn key
+		w := newVoiceWatch()
 		ticker := time.NewTicker(4 * time.Second)
 		defer ticker.Stop()
 		for {
@@ -42,18 +42,85 @@ func (s *Server) startVoiceWatcher(ctx context.Context) {
 			case <-ticker.C:
 			}
 			if voiceAutoEnabled() {
-				s.voiceWatchTick(seen)
+				s.voiceWatchTick(w, time.Now())
 			}
 		}
 	}()
 	voiceLog.Info("voice_watcher_started")
 }
 
-func (s *Server) voiceWatchTick(seen map[string]string) {
-	snapshot, err := s.menuData.LoadMenuSnapshot()
+// voiceWatch is the watcher's memory between ticks.
+//
+// A turn ending always writes the session's transcript, so a tick first stats
+// the transcripts it knows about and stops there when none changed: no
+// snapshot, no tmux probes. A changed transcript marks its session pending,
+// and pending sessions are checked against a snapshot each tick until they
+// hand back (waiting or idle) or give up. Every voiceFullScan the watcher
+// takes a snapshot anyway, to learn about new sessions and transcript paths.
+type voiceWatch struct {
+	seen     map[string]string    // session id -> last handled turn key
+	paths    map[string]string    // session id -> transcript path
+	lookedUp map[string]string    // session id -> Claude session id the path is for
+	stamps   map[string]fileStamp // transcript path -> size and mtime last seen
+	pending  map[string]time.Time // session id -> when its transcript changed
+	lastFull time.Time
+}
+
+type fileStamp struct {
+	size int64
+	mod  time.Time
+}
+
+const (
+	voiceFullScan   = time.Minute
+	voicePendingFor = 30 * time.Minute
+)
+
+func newVoiceWatch() *voiceWatch {
+	return &voiceWatch{
+		seen:     map[string]string{},
+		paths:    map[string]string{},
+		lookedUp: map[string]string{},
+		stamps:   map[string]fileStamp{},
+		pending:  map[string]time.Time{},
+	}
+}
+
+// changed stats every known transcript and marks the sessions whose file moved.
+func (w *voiceWatch) changed(now time.Time) {
+	for id, path := range w.paths {
+		fi, err := os.Stat(path)
+		if err != nil {
+			continue
+		}
+		stamp := fileStamp{size: fi.Size(), mod: fi.ModTime()}
+		if prev, ok := w.stamps[path]; ok && prev != stamp {
+			w.pending[id] = now
+		}
+		w.stamps[path] = stamp
+	}
+}
+
+func (s *Server) voiceWatchTick(w *voiceWatch, now time.Time) {
+	w.changed(now)
+	full := now.Sub(w.lastFull) >= voiceFullScan
+	if !full && len(w.pending) == 0 {
+		return
+	}
+
+	loader := MenuDataLoader(s.menuData)
+	if s.background != nil {
+		loader = s.background
+	}
+	snapshot, err := loader.LoadMenuSnapshot()
 	if err != nil {
 		return
 	}
+	if full {
+		w.lastFull = now
+	}
+
+	live := map[string]bool{}
 	for _, item := range snapshot.Items {
 		if item.Type != MenuItemTypeSession || item.Session == nil {
 			continue
@@ -62,34 +129,69 @@ func (s *Server) voiceWatchTick(seen map[string]string) {
 		if !session.IsClaudeCompatible(se.Tool) || silentVoiceSession(se.Title) {
 			continue
 		}
+		live[se.ID] = true
+
+		// The path lookup can glob every project directory, so it is done
+		// once per conversation, not every tick.
+		path, known := w.paths[se.ID]
+		if !known || w.lookedUp[se.ID] != se.ClaudeSessionID {
+			p, ok := sessionTranscriptPath(se.ProjectPath, se.ClaudeSessionID)
+			if !ok {
+				delete(w.paths, se.ID)
+				continue
+			}
+			path = p
+			w.paths[se.ID] = p
+			w.lookedUp[se.ID] = se.ClaudeSessionID
+		}
+
+		since, isPending := w.pending[se.ID]
+		_, seenBefore := w.seen[se.ID]
+		if seenBefore && !isPending {
+			continue
+		}
+		if isPending && now.Sub(since) > voicePendingFor {
+			delete(w.pending, se.ID)
+			continue
+		}
+
 		// Fire only on a genuine hand-back: waiting (needs input) or idle
-		// (acknowledged). Skip running (mid-turn) and error/dead.
+		// (acknowledged). Running (mid-turn) stays pending for a later tick.
 		status := strings.ToLower(string(se.Status))
 		if status != "waiting" && status != "idle" {
 			continue
 		}
-		path, ok := sessionTranscriptPath(se.ProjectPath, se.ClaudeSessionID)
-		if !ok {
-			continue
-		}
+		delete(w.pending, se.ID)
+
 		text := lastAssistantText(cachedTranscriptTurns(path, se.Tool))
 		if strings.TrimSpace(text) == "" {
 			continue
 		}
 		key := voiceTurnKey(se.ClaudeSessionID, text)
 
-		prev, known := seen[se.ID]
+		prev, known := w.seen[se.ID]
 		if !known {
 			// First observation: seed without firing, so the watcher doesn't
 			// blast a push for every already-idle session on startup.
-			seen[se.ID] = key
+			w.seen[se.ID] = key
 			continue
 		}
 		if prev == key {
 			continue
 		}
-		seen[se.ID] = key
+		w.seen[se.ID] = key
 		go s.deliverVoiceSummary(se.ID, se.Title, text, key)
+	}
+
+	if full {
+		for id := range w.paths {
+			if !live[id] {
+				delete(w.stamps, w.paths[id])
+				delete(w.paths, id)
+				delete(w.lookedUp, id)
+				delete(w.pending, id)
+			}
+		}
 	}
 }
 

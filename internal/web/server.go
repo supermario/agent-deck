@@ -61,6 +61,8 @@ type Server struct {
 	cfg        Config
 	httpServer *http.Server
 	menuData   MenuDataLoader
+	// background is menuData shared by the background loops; see snapshot_share.go.
+	background *sharedSnapshot
 	// remoteMobile caches other machines' mobile rows. See mobile_remote.go.
 	remoteMobile remoteMobileCache
 	push         pushServiceAPI
@@ -132,7 +134,10 @@ func NewServer(cfg Config) *Server {
 		s.remoteFleet = session.NewRemoteFleetScanner()
 	}
 	s.baseCtx, s.cancelBase = context.WithCancel(context.Background())
-	s.overlay = newOverlayPusher(menuData)
+	// The overlay pusher and the voice watcher share one short-lived snapshot
+	// (see snapshot_share.go) instead of each probing every session.
+	s.background = newSharedSnapshot(menuData, 4*time.Second)
+	s.overlay = newOverlayPusher(s.background)
 	webLog := logging.ForComponent(logging.CompWeb)
 	if pushSvc, err := newPushService(cfg, menuData); err != nil {
 		webLog.Warn("push_disabled", slog.String("error", err.Error()))
