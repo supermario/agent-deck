@@ -136,7 +136,7 @@ func NewServer(cfg Config) *Server {
 	s.baseCtx, s.cancelBase = context.WithCancel(context.Background())
 	// The overlay pusher and the voice watcher share one short-lived snapshot
 	// (see snapshot_share.go) instead of each probing every session.
-	s.background = newSharedSnapshot(menuData, 3*time.Second)
+	s.background = newSharedSnapshot(menuData, 5*time.Second)
 	s.overlay = newOverlayPusher(s.background)
 	webLog := logging.ForComponent(logging.CompWeb)
 	if pushSvc, err := newPushService(cfg, menuData); err != nil {
