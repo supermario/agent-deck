@@ -64,3 +64,35 @@ func TestShouldRefreshStatus_EmptyIDAlwaysReads(t *testing.T) {
 		t.Error("a session with no id must never be throttled out of a status read")
 	}
 }
+
+// A pane with no output since its last re-read can't have changed state, so
+// it waits for the quiet recheck; output (a new window_activity) makes it due
+// again after the normal interval.
+func TestShouldRefreshStatusAt_QuietPaneWaitsLonger(t *testing.T) {
+	now := time.Now()
+	svc := NewSessionDataService("test")
+	svc.now = func() time.Time { return now }
+
+	if !svc.shouldRefreshStatusAt("a", 100) {
+		t.Fatal("first sight is always due")
+	}
+	now = now.Add(statusRefreshInterval + time.Second)
+	if svc.shouldRefreshStatusAt("a", 100) {
+		t.Error("no output since the last re-read: not due yet")
+	}
+	if !svc.shouldRefreshStatusAt("a", 101) {
+		t.Error("new output after the interval: due")
+	}
+	now = now.Add(statusQuietRecheck + time.Second)
+	if !svc.shouldRefreshStatusAt("a", 101) {
+		t.Error("a quiet pane is still re-read after the quiet recheck")
+	}
+	now = now.Add(statusRefreshInterval + time.Second)
+	if !svc.shouldRefreshStatusAt("b", 0) || !svc.shouldRefreshStatusAt("c", 0) {
+		t.Error("first sight is always due")
+	}
+	now = now.Add(statusRefreshInterval + time.Second)
+	if !svc.shouldRefreshStatusAt("b", 0) {
+		t.Error("unknown activity falls back to the normal interval")
+	}
+}

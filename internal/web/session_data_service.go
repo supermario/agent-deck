@@ -54,6 +54,10 @@ type SessionDataService struct {
 	// had its live status re-read. See statusRefreshInterval.
 	statusMu          sync.Mutex
 	lastStatusRefresh map[string]time.Time
+	// lastStatusActivity is the tmux window_activity seen at that re-read.
+	// A pane with no output since then can't have changed state, so it waits
+	// for statusQuietRecheck instead of statusRefreshInterval.
+	lastStatusActivity map[string]int64
 }
 
 // statusRefreshInterval bounds how often one session's live status is re-read
@@ -70,6 +74,13 @@ type SessionDataService struct {
 // updated from that hook data on every build regardless of this, and it is the
 // sessions nothing is happening in that wait longer to be re-examined.
 const statusRefreshInterval = 15 * time.Second
+
+// statusQuietRecheck is how often a session whose pane has had no output since
+// its last re-read is re-read anyway. Most of a large deck sits idle, and each
+// re-read spawns tmux subprocesses; tmux's own window_activity (read from the
+// cache refreshed once per build, no subprocess per session) says whether
+// anything could have changed.
+const statusQuietRecheck = 2 * time.Minute
 
 // NewSessionDataService creates a SessionDataService for a profile.
 //
@@ -393,7 +404,7 @@ func (s *SessionDataService) refreshStatuses(instances []*session.Instance) {
 			}
 			// Fork: re-read a session's live status at most every
 			// statusRefreshInterval; hook data above still lands every build.
-			if !s.shouldRefreshStatus(inst.ID) {
+			if !s.shouldRefreshStatusAt(inst.ID, inst.GetTmuxSession().GetCachedWindowActivity()) {
 				return nil
 			}
 			_ = statusPass.UpdateStatus(inst)
@@ -407,6 +418,14 @@ func (s *SessionDataService) refreshStatuses(instances []*session.Instance) {
 // re-read, and records the decision. A session seen for the first time is
 // always due, so a newly added session is never shown with no status at all.
 func (s *SessionDataService) shouldRefreshStatus(id string) bool {
+	return s.shouldRefreshStatusAt(id, 0)
+}
+
+// shouldRefreshStatusAt is shouldRefreshStatus given the pane's tmux
+// window_activity (0 when unknown): a session re-read at most every
+// statusRefreshInterval, and one whose pane is unchanged since its last
+// re-read only every statusQuietRecheck.
+func (s *SessionDataService) shouldRefreshStatusAt(id string, activity int64) bool {
 	if id == "" {
 		return true
 	}
@@ -420,9 +439,21 @@ func (s *SessionDataService) shouldRefreshStatus(id string) bool {
 	if s.lastStatusRefresh == nil {
 		s.lastStatusRefresh = make(map[string]time.Time)
 	}
-	if last, seen := s.lastStatusRefresh[id]; seen && now.Sub(last) < statusRefreshInterval {
-		return false
+	if s.lastStatusActivity == nil {
+		s.lastStatusActivity = make(map[string]int64)
+	}
+	last, seen := s.lastStatusRefresh[id]
+	if seen {
+		since := now.Sub(last)
+		if since < statusRefreshInterval {
+			return false
+		}
+		quiet := activity != 0 && activity == s.lastStatusActivity[id]
+		if quiet && since < statusQuietRecheck {
+			return false
+		}
 	}
 	s.lastStatusRefresh[id] = now
+	s.lastStatusActivity[id] = activity
 	return true
 }
