@@ -247,8 +247,8 @@ func (o *overlayPusher) buildLocalSessions() ([]overlaySession, bool) {
 		if claudeID == "" {
 			claudeID = s.ClaudeSessionID
 		}
-		if path, ok := sessionTranscriptPath(s.ProjectPath, claudeID); ok {
-			if ts, ok2 := lastTurnTimestamp(path); ok2 {
+		if path, ok := cachedSessionTranscriptPath(s.ProjectPath, claudeID); ok {
+			if ts, ok2 := cachedLastTurnTimestamp(path); ok2 {
 				lastTurn = ts
 			}
 			// Same transcript, scanned incrementally - see scanPRs. Excluded

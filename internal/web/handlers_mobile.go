@@ -187,8 +187,8 @@ func mobileSessionActivity(s *MenuSession, now time.Time) (idleSeconds, ttlSecon
 	needsInput = inputNeeded(s.ClaudeSessionID)
 	statusRunning := strings.ToLower(string(s.Status)) == "running"
 
-	if path, ok := sessionTranscriptPath(s.ProjectPath, s.ClaudeSessionID); ok {
-		if lastTurn, ok2 := lastTurnTimestamp(path); ok2 {
+	if path, ok := cachedSessionTranscriptPath(s.ProjectPath, s.ClaudeSessionID); ok {
+		if lastTurn, ok2 := cachedLastTurnTimestamp(path); ok2 {
 			since := now.Sub(lastTurn)
 			isActive = statusRunning && since < liveTurnWindow
 			if !isActive {
