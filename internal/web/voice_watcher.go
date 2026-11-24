@@ -163,7 +163,7 @@ func (s *Server) voiceWatchTick(w *voiceWatch, now time.Time) {
 		}
 		delete(w.pending, se.ID)
 
-		text := lastAssistantText(cachedTranscriptTurns(path, se.Tool))
+		text := lastAssistantTextTail(path, se.Tool)
 		if strings.TrimSpace(text) == "" {
 			continue
 		}
