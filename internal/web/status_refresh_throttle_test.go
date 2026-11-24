@@ -92,7 +92,11 @@ func TestShouldRefreshStatusAt_QuietPaneWaitsLonger(t *testing.T) {
 		t.Error("first sight is always due")
 	}
 	now = now.Add(statusRefreshInterval + time.Second)
+	if svc.shouldRefreshStatusAt("b", 0) {
+		t.Error("unknown activity waits longer than the normal interval")
+	}
+	now = now.Add(statusUnknownRecheck)
 	if !svc.shouldRefreshStatusAt("b", 0) {
-		t.Error("unknown activity falls back to the normal interval")
+		t.Error("unknown activity is re-read after statusUnknownRecheck")
 	}
 }
