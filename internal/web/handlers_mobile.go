@@ -482,6 +482,9 @@ func parseTranscriptFrom(path string, start int64, tool string, meta *transcript
 	}
 
 	observeMeta := meta != nil && session.IsClaudeCompatible(tool)
+	// Resolved once: the tool lookup reads the user config, too slow to
+	// repeat for every line of a long transcript.
+	codex := session.IsCodexCompatible(tool)
 	r := bufio.NewReaderSize(f, 1024*1024)
 	offset := start
 	for {
@@ -489,7 +492,7 @@ func parseTranscriptFrom(path string, start int64, tool string, meta *transcript
 		if err == nil {
 			// Complete line (delimiter included).
 			offset += int64(len(line))
-			if turn, ok := parseTurnLineForTool(line, tool); ok {
+			if turn, ok := parseTurnLineKind(line, codex); ok {
 				turns = append(turns, turn)
 			}
 			if observeMeta {
@@ -505,7 +508,13 @@ func parseTranscriptFrom(path string, start int64, tool string, meta *transcript
 }
 
 func parseTurnLineForTool(line []byte, tool string) (mobileTurn, bool) {
-	if session.IsCodexCompatible(tool) {
+	return parseTurnLineKind(line, session.IsCodexCompatible(tool))
+}
+
+// parseTurnLineKind is parseTurnLineForTool with the tool already resolved,
+// for loops over many lines of one transcript.
+func parseTurnLineKind(line []byte, codex bool) (mobileTurn, bool) {
+	if codex {
 		return parseCodexTurnLine(line)
 	}
 	return parseTurnLine(line)
