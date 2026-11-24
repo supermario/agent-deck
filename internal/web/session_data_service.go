@@ -58,7 +58,22 @@ type SessionDataService struct {
 	// A pane with no output since then can't have changed state, so it waits
 	// for statusQuietRecheck instead of statusRefreshInterval.
 	lastStatusActivity map[string]int64
+
+	// loadMu serializes LoadMenuSnapshot, which keeps the loaded sessions
+	// between builds (see loadedReuseFor) and refreshes them in place.
+	loadMu        sync.Mutex
+	loaded        []*session.Instance
+	loadedGroups  []*session.GroupData
+	loadedRev     int64
+	loadedProfile string
+	loadedAt      time.Time
 }
+
+// loadedReuseFor bounds how long kept sessions are reused while the storage
+// revision (last_modified) stands still: a safety net for any write that
+// doesn't bump it. Reloading every session from the database on every build
+// (every few seconds while the phone polls) was the largest idle cost left.
+const loadedReuseFor = 30 * time.Second
 
 // statusRefreshInterval bounds how often one session's live status is re-read
 // during a snapshot build.
@@ -175,9 +190,26 @@ func (s *SessionDataService) LoadMenuSnapshot() (*MenuSnapshot, error) {
 	}
 	defer func() { _ = storage.Close() }()
 
-	instances, groupsData, err := storage.LoadWithGroups()
-	if err != nil {
-		return nil, fmt.Errorf("load sessions for profile %q: %w", profile, err)
+	s.loadMu.Lock()
+	defer s.loadMu.Unlock()
+
+	// Fork: reuse the sessions loaded last time while the storage revision
+	// hasn't moved; live status and hook data are still refreshed below.
+	var rev int64
+	if ts, err := storage.GetUpdatedAt(); err == nil && !ts.IsZero() {
+		rev = ts.UnixNano()
+	}
+	now := time.Now()
+	instances, groupsData := s.loaded, s.loadedGroups
+	reuse := instances != nil && rev != 0 && rev == s.loadedRev &&
+		profile == s.loadedProfile && now.Sub(s.loadedAt) < loadedReuseFor
+	if !reuse {
+		instances, groupsData, err = storage.LoadWithGroups()
+		if err != nil {
+			return nil, fmt.Errorf("load sessions for profile %q: %w", profile, err)
+		}
+		s.loaded, s.loadedGroups = instances, groupsData
+		s.loadedRev, s.loadedProfile, s.loadedAt = rev, profile, now
 	}
 	if s.refreshLiveState {
 		s.refreshStatuses(instances)
