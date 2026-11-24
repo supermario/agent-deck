@@ -14,6 +14,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -64,6 +65,34 @@ type voiceWatch struct {
 	stamps   map[string]fileStamp // transcript path -> size and mtime last seen
 	pending  map[string]time.Time // session id -> when its transcript changed
 	lastFull time.Time
+	// silenced: voice was off (flag file or battery) at the last tick. The
+	// watcher does nothing then, and starts afresh when voice comes back.
+	silenced bool
+}
+
+// voiceOffFlag is the switch DotfilesBar's Voice tile flips; OmniVoice reads
+// the same file.
+func voiceOffFlag() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".config", "omnivoice", "voice-off")
+}
+
+// voiceSilenced reports whether no voice summary would be made now: the Voice
+// switch is off, or the Mac is on battery (see deliverVoiceSummary).
+// voiceSilencedNow is voiceSilenced, replaceable in tests so they don't
+// depend on this machine's power or Voice switch.
+var voiceSilencedNow = voiceSilenced
+
+func voiceSilenced() bool {
+	if flag := voiceOffFlag(); flag != "" {
+		if _, err := os.Stat(flag); err == nil {
+			return true
+		}
+	}
+	return machineOnBattery() && os.Getenv("AGENTDECK_VOICE_ON_BATTERY") != "1"
 }
 
 type fileStamp struct {
@@ -102,6 +131,22 @@ func (w *voiceWatch) changed(now time.Time) {
 }
 
 func (s *Server) voiceWatchTick(w *voiceWatch, now time.Time) {
+	// While voice is off nothing would be said, so don't watch at all. Coming
+	// back, forget what was seen: the next full scan seeds every session
+	// without firing, so turns that ended while voice was off aren't replayed.
+	if voiceSilencedNow() {
+		if !w.silenced {
+			w.silenced = true
+			w.seen = map[string]string{}
+			w.pending = map[string]time.Time{}
+			w.stamps = map[string]fileStamp{}
+		}
+		return
+	}
+	if w.silenced {
+		w.silenced = false
+		w.lastFull = time.Time{}
+	}
 	w.changed(now)
 	full := now.Sub(w.lastFull) >= voiceFullScan
 	if !full && len(w.pending) == 0 {
@@ -135,7 +180,7 @@ func (s *Server) voiceWatchTick(w *voiceWatch, now time.Time) {
 		// once per conversation, not every tick.
 		path, known := w.paths[se.ID]
 		if !known || w.lookedUp[se.ID] != se.ClaudeSessionID {
-			p, ok := sessionTranscriptPath(se.ProjectPath, se.ClaudeSessionID)
+			p, ok := cachedSessionTranscriptPath(se.ProjectPath, se.ClaudeSessionID)
 			if !ok {
 				delete(w.paths, se.ID)
 				continue

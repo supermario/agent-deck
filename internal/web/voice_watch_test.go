@@ -41,7 +41,14 @@ func TestSharedSnapshotReusesWithinTTL(t *testing.T) {
 
 // With nothing changing, the voice watcher must not take a snapshot (each one
 // probes tmux for every session) between full scans.
+func voiceOn(t *testing.T, on bool) {
+	prev := voiceSilencedNow
+	voiceSilencedNow = func() bool { return !on }
+	t.Cleanup(func() { voiceSilencedNow = prev })
+}
+
 func TestVoiceWatchIdleTakesNoSnapshot(t *testing.T) {
+	voiceOn(t, true)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "t.jsonl")
 	if err := os.WriteFile(path, []byte("{}\n"), 0o644); err != nil {
@@ -86,5 +93,33 @@ func TestSharedSnapshotCallersGetTheirOwnRows(t *testing.T) {
 	b, _ := shared.LoadMenuSnapshot()
 	if b.Items[0].Session.Status != "running" {
 		t.Fatalf("a caller's change leaked into the shared snapshot: %q", b.Items[0].Session.Status)
+	}
+}
+
+// While voice is off (the switch or battery) the watcher takes no snapshots,
+// and when voice comes back it forgets what it had seen, so the next scan
+// seeds rather than replaying turns that ended in the meantime.
+func TestVoiceWatchSilencedDoesNothingThenStartsFresh(t *testing.T) {
+	voiceOn(t, false)
+	loader := &countingLoader{snap: &MenuSnapshot{}}
+	s := &Server{menuData: loader}
+	w := newVoiceWatch()
+	w.seen["s1"] = "old-turn"
+
+	start := time.Unix(1000, 0)
+	for i := 0; i < 5; i++ {
+		s.voiceWatchTick(w, start.Add(time.Duration(i)*time.Minute))
+	}
+	if got := loader.calls.Load(); got != 0 {
+		t.Fatalf("silenced ticks took %d snapshots, want 0", got)
+	}
+	if len(w.seen) != 0 {
+		t.Fatalf("seen kept %d entries while silenced, want 0", len(w.seen))
+	}
+
+	voiceOn(t, true)
+	s.voiceWatchTick(w, start.Add(10*time.Minute))
+	if got := loader.calls.Load(); got != 1 {
+		t.Fatalf("first tick with voice back: %d snapshots, want 1 (a full scan)", got)
 	}
 }
