@@ -52,7 +52,7 @@ func (s *Server) handleMobileVoice(w http.ResponseWriter, r *http.Request) {
 	}
 
 	id := r.PathValue("id")
-	inst, err := s.loadMobileInstance(id)
+	inst, err := s.loadMobileInstanceView(id)
 	if err != nil {
 		writeMobileError(w, http.StatusInternalServerError, "failed to load session")
 		return
@@ -105,7 +105,7 @@ func (s *Server) handleMobileVoiceLatest(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	id := r.PathValue("id")
-	inst, err := s.loadMobileInstance(id)
+	inst, err := s.loadMobileInstanceView(id)
 	if err != nil {
 		writeMobileError(w, http.StatusInternalServerError, "failed to load session")
 		return

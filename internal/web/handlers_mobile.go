@@ -366,7 +366,7 @@ func (s *Server) handleMobileTranscript(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	inst, err := s.loadMobileInstance(id)
+	inst, err := s.loadMobileInstanceView(id)
 	if err != nil {
 		writeMobileError(w, http.StatusInternalServerError, "failed to load session")
 		return
