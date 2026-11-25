@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"testing"
 	"time"
 )
@@ -83,7 +84,7 @@ func TestShouldRefreshStatusAt_QuietPaneWaitsLonger(t *testing.T) {
 	if !svc.shouldRefreshStatusAt("a", 101) {
 		t.Error("new output after the interval: due")
 	}
-	now = now.Add(statusQuietRecheck + time.Second)
+	now = now.Add(quietRecheckFor("a") + time.Second)
 	if !svc.shouldRefreshStatusAt("a", 101) {
 		t.Error("a quiet pane is still re-read after the quiet recheck")
 	}
@@ -98,5 +99,22 @@ func TestShouldRefreshStatusAt_QuietPaneWaitsLonger(t *testing.T) {
 	now = now.Add(statusUnknownRecheck)
 	if !svc.shouldRefreshStatusAt("b", 0) {
 		t.Error("unknown activity is re-read after statusUnknownRecheck")
+	}
+}
+
+func TestQuietRecheckFor_SpreadsSessions(t *testing.T) {
+	seen := map[time.Duration]bool{}
+	for i := 0; i < 50; i++ {
+		d := quietRecheckFor(fmt.Sprintf("session-%d", i))
+		if d < statusQuietRecheck || d > statusQuietRecheck*3/2 {
+			t.Fatalf("interval %v outside [%v, %v]", d, statusQuietRecheck, statusQuietRecheck*3/2)
+		}
+		if quietRecheckFor(fmt.Sprintf("session-%d", i)) != d {
+			t.Fatal("interval must be stable per session")
+		}
+		seen[d] = true
+	}
+	if len(seen) < 40 {
+		t.Errorf("only %d distinct intervals across 50 sessions", len(seen))
 	}
 }

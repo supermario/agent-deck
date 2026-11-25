@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -70,7 +71,10 @@ type SessionDataService struct {
 
 	// Status re-read tallies, logged once a minute (status_refresh_tally).
 	tallyRan, tallyQuiet, tallyRecent, tallyNoActivity int
-	tallyAt                                            time.Time
+	// Quiet re-checks run, and how many of them found a different status:
+	// the evidence for whether the quiet re-check is needed at all.
+	tallyQuietRan, tallyQuietChanged int
+	tallyAt                          time.Time
 }
 
 // loadedReuseFor bounds how long kept sessions are reused while the storage
@@ -98,8 +102,10 @@ const statusRefreshInterval = 15 * time.Second
 // its last re-read is re-read anyway. Most of a large deck sits idle, and each
 // re-read spawns tmux subprocesses; tmux's own window_activity (read from the
 // cache refreshed once per build, no subprocess per session) says whether
-// anything could have changed.
-const statusQuietRecheck = 2 * time.Minute
+// anything could have changed. Each session gets its own interval between
+// statusQuietRecheck and 1.5x it (quietRecheckFor), so sessions that fell
+// quiet together are not all re-read in one burst.
+const statusQuietRecheck = 4 * time.Minute
 
 // statusUnknownRecheck is the re-read interval for a session tmux's cache
 // reports no window activity for.
@@ -444,10 +450,15 @@ func (s *SessionDataService) refreshStatuses(instances []*session.Instance) {
 			}
 			// Fork: re-read a session's live status at most every
 			// statusRefreshInterval; hook data above still lands every build.
-			if !s.shouldRefreshStatusAt(inst.ID, inst.GetTmuxSession().GetCachedWindowActivity()) {
+			run, quietRecheck := s.refreshDecision(inst.ID, inst.GetTmuxSession().GetCachedWindowActivity())
+			if !run {
 				return nil
 			}
+			before := inst.GetStatusThreadSafe()
 			_ = statusPass.UpdateStatus(inst)
+			if quietRecheck {
+				s.noteQuietRecheck(inst.ID, before, inst.GetStatusThreadSafe())
+			}
 			return nil
 		})
 	}
@@ -466,8 +477,37 @@ func (s *SessionDataService) shouldRefreshStatus(id string) bool {
 // statusRefreshInterval, and one whose pane is unchanged since its last
 // re-read only every statusQuietRecheck.
 func (s *SessionDataService) shouldRefreshStatusAt(id string, activity int64) bool {
+	run, _ := s.refreshDecision(id, activity)
+	return run
+}
+
+// quietRecheckFor is this session's quiet re-check interval: statusQuietRecheck
+// plus up to half again, fixed per session by a hash of its id.
+func quietRecheckFor(id string) time.Duration {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(id))
+	return statusQuietRecheck + time.Duration(h.Sum32()%1000)*statusQuietRecheck/2000
+}
+
+// noteQuietRecheck counts a quiet re-check, and logs one that found the
+// status changed (something hooks and pane output both missed).
+func (s *SessionDataService) noteQuietRecheck(id string, before, after session.Status) {
+	s.statusMu.Lock()
+	s.tallyQuietRan++
+	if before != after {
+		s.tallyQuietChanged++
+	}
+	s.statusMu.Unlock()
+	if before != after {
+		fmt.Fprintf(os.Stderr, "status quiet recheck changed %s: %s -> %s\n", id, before, after)
+	}
+}
+
+// refreshDecision is shouldRefreshStatusAt, also saying whether a due re-read
+// is a quiet re-check (pane unchanged since the last one).
+func (s *SessionDataService) refreshDecision(id string, activity int64) (run, quietRecheck bool) {
 	if id == "" {
-		return true
+		return true, false
 	}
 	now := time.Now()
 	if s.now != nil {
@@ -488,18 +528,19 @@ func (s *SessionDataService) shouldRefreshStatusAt(id string, activity int64) bo
 		since := now.Sub(last)
 		if since < statusRefreshInterval {
 			s.tallyRecent++
-			return false
+			return false, false
 		}
 		quiet := activity > 0 && activity == s.lastStatusActivity[id]
-		if quiet && since < statusQuietRecheck {
+		if quiet && since < quietRecheckFor(id) {
 			s.tallyQuiet++
-			return false
+			return false, false
 		}
+		quietRecheck = quiet
 		// No activity from tmux's cache (a stopped session, or one on
 		// another socket): nothing says it changed, so a minute, not 15 s.
 		if activity == 0 && since < statusUnknownRecheck {
 			s.tallyQuiet++
-			return false
+			return false, false
 		}
 	}
 	if activity <= 0 {
@@ -508,7 +549,7 @@ func (s *SessionDataService) shouldRefreshStatusAt(id string, activity int64) bo
 	s.tallyRan++
 	s.lastStatusRefresh[id] = now
 	s.lastStatusActivity[id] = activity
-	return true
+	return true, quietRecheck
 }
 
 // logStatusTallyLocked logs, once a minute, how many live status re-reads ran
@@ -521,8 +562,9 @@ func (s *SessionDataService) logStatusTallyLocked(now time.Time) {
 	if now.Sub(s.tallyAt) < time.Minute {
 		return
 	}
-	fmt.Fprintf(os.Stderr, "status refresh (last minute): ran %d (%d without tmux activity), skipped %d quiet, %d recent\n",
-		s.tallyRan, s.tallyNoActivity, s.tallyQuiet, s.tallyRecent)
+	fmt.Fprintf(os.Stderr, "status refresh (last minute): ran %d (%d without tmux activity, %d quiet rechecks, %d of them changed), skipped %d quiet, %d recent\n",
+		s.tallyRan, s.tallyNoActivity, s.tallyQuietRan, s.tallyQuietChanged, s.tallyQuiet, s.tallyRecent)
 	s.tallyRan, s.tallyQuiet, s.tallyRecent, s.tallyNoActivity = 0, 0, 0, 0
+	s.tallyQuietRan, s.tallyQuietChanged = 0, 0
 	s.tallyAt = now
 }
