@@ -301,3 +301,17 @@ func TestClassifySubstate_QuickReplyIsNotModelUnavailable(t *testing.T) {
 		t.Fatalf("hasModelUnavailableNoop: a quick reply counted as a no-op")
 	}
 }
+
+// Prose that mentions the phrase (a conductor reporting on this very fix) is
+// not the turn summary.
+func TestClassifySubstate_CrunchedPhraseInProseIsNotModelUnavailable(t *testing.T) {
+	content := "  - Set 9: it has written the \"Crunched for 0s\" fix and its test.\n" +
+		"✻ Sautéed for 8s · done 9:39 am\n" +
+		"────────────────────────────\n" +
+		"❯ \n" +
+		"────────────────────────────\n" +
+		"  ⏵⏵ bypass permissions on (shift+tab to cycle)"
+	if hasModelUnavailableNoop(content) {
+		t.Fatalf("prose mentioning Crunched for 0s counted as a no-op")
+	}
+}
