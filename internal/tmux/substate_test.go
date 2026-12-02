@@ -279,3 +279,25 @@ func TestClassifySubstate_None(t *testing.T) {
 		}
 	}
 }
+
+// A one-line reply that finished in under a second prints "Crunched for 0s"
+// too. With a reply in the turn it is a finished turn, not the model-down
+// no-op loop: misreading it as model-unavailable left a conductor marked
+// errored, refusing every send, for hours.
+func TestClassifySubstate_QuickReplyIsNotModelUnavailable(t *testing.T) {
+	d := NewPromptDetector("claude")
+	content := "❯ [attention hub] 1 work item(s) changed:\n" +
+		"  [177] done Work p30 teams: a DM\n" +
+		"⏺ [177] is marked done, so I made no change.\n" +
+		"✻ Crunched for 0s · done 10:04 am\n" +
+		"────────────────────────────\n" +
+		"❯ \n" +
+		"────────────────────────────\n" +
+		"  ⏵⏵ bypass permissions on (shift+tab to cycle)"
+	if got := d.ClassifySubstate(content); got == SubstateModelUnavailable {
+		t.Fatalf("a quick reply was classified model-unavailable")
+	}
+	if hasModelUnavailableNoop(content) {
+		t.Fatalf("hasModelUnavailableNoop: a quick reply counted as a no-op")
+	}
+}

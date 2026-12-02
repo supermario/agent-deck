@@ -503,14 +503,36 @@ func (d *PromptDetector) hasClaudeBusyIndicator(content string) bool {
 // match. Only the last turn is read (forEachCurrentTurnLine): a no-op line
 // above a later submitted prompt is history, not state (audit C).
 func hasModelUnavailableNoop(content string) bool {
-	return forEachCurrentTurnLine(content, 15, func(line string) bool {
+	crunchedZero := false
+	replied := false
+	unavailable := forEachCurrentTurnLine(content, 15, func(line string) bool {
 		// Skip quoted/input lines (user typing ABOUT a model being unavailable,
 		// or a tool result quoting another session). Mirrors the banner guard.
 		if hasAnyPrefix(line, claudeQuotedLinePrefixes) {
 			return false
 		}
-		return strings.Contains(line, crunchedNoopMarker) || containsAny(line, modelUnavailableSubstrings)
+		if strings.Contains(line, crunchedNoopMarker) {
+			crunchedZero = true
+		}
+		if strings.HasPrefix(line, claudeAssistantLinePrefix) && !containsAny(strings.ToLower(line), failedReplySubstrings) {
+			replied = true
+		}
+		return containsAny(line, modelUnavailableSubstrings)
 	})
+	// "Crunched for 0s" alone is a no-op only when the turn produced nothing:
+	// a one-line answer the model gave in under a second ("⏺ Done, no change.")
+	// prints the same summary and is a healthy, finished turn.
+	// A reply that is itself a failure notice ("⏺ Your organization has
+	// disabled ...") still leaves the turn a no-op.
+	return unavailable || (crunchedZero && !replied)
+}
+
+// failedReplySubstrings mark an assistant line as a failure notice rather
+// than an answer (lowercase). Deliberately broad: a false match only keeps
+// the old verdict.
+var failedReplySubstrings = []string{
+	"error", "unavailable", "disabled", "/login", "not logged in", "api key",
+	"overloaded", "rate limit", "usage limit", "access",
 }
 
 // recentTailLower returns a lowercased join of the last n non-empty lines.
