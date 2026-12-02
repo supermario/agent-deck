@@ -511,7 +511,9 @@ func hasModelUnavailableNoop(content string) bool {
 		if hasAnyPrefix(line, claudeQuotedLinePrefixes) {
 			return false
 		}
-		if strings.Contains(line, crunchedNoopMarker) {
+		// Only Claude's own turn summary ("✻ Crunched for 0s ..."), never prose
+		// that mentions the phrase.
+		if strings.Contains(line, crunchedNoopMarker) && claudeCompletedTurnRe.MatchString(line) {
 			crunchedZero = true
 		}
 		if strings.HasPrefix(line, claudeAssistantLinePrefix) && !containsAny(strings.ToLower(line), failedReplySubstrings) {
