@@ -499,7 +499,8 @@ func (s *SessionDataService) noteQuietRecheck(id string, before, after session.S
 	}
 	s.statusMu.Unlock()
 	if before != after {
-		fmt.Fprintf(os.Stderr, "status quiet recheck changed %s: %s -> %s\n", id, before, after)
+		hookStatusLog.Info("status quiet recheck changed",
+			slog.String("instance", id), slog.String("from", string(before)), slog.String("to", string(after)))
 	}
 }
 
@@ -562,8 +563,12 @@ func (s *SessionDataService) logStatusTallyLocked(now time.Time) {
 	if now.Sub(s.tallyAt) < time.Minute {
 		return
 	}
-	fmt.Fprintf(os.Stderr, "status refresh (last minute): ran %d (%d without tmux activity, %d quiet rechecks, %d of them changed), skipped %d quiet, %d recent\n",
-		s.tallyRan, s.tallyNoActivity, s.tallyQuietRan, s.tallyQuietChanged, s.tallyQuiet, s.tallyRecent)
+	// To the log file, never stderr: this service also runs inside the TUI, where
+	// a stray stderr line is painted over the screen and the prompt.
+	hookStatusLog.Info("status refresh (last minute)",
+		slog.Int("ran", s.tallyRan), slog.Int("no_tmux_activity", s.tallyNoActivity),
+		slog.Int("quiet_rechecks", s.tallyQuietRan), slog.Int("quiet_changed", s.tallyQuietChanged),
+		slog.Int("skipped_quiet", s.tallyQuiet), slog.Int("skipped_recent", s.tallyRecent))
 	s.tallyRan, s.tallyQuiet, s.tallyRecent, s.tallyNoActivity = 0, 0, 0, 0
 	s.tallyQuietRan, s.tallyQuietChanged = 0, 0
 	s.tallyAt = now
