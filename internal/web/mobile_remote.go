@@ -380,10 +380,7 @@ func (s *Server) serveRemoteTranscript(w http.ResponseWriter, r *http.Request, r
 		return
 	}
 
-	args := []string{"mobile-transcript", remoteID}
-	if afterIndex != "" {
-		args = append(args, "--after", afterIndex)
-	}
+	args := remoteTranscriptArgs(remoteID, afterIndex)
 
 	ctx, cancel := context.WithTimeout(r.Context(), remoteMobileTimeout)
 	defer cancel()
@@ -428,6 +425,18 @@ func (s *Server) serveRemoteTranscript(w http.ResponseWriter, r *http.Request, r
 	resp.Turns = markCompactions(resp.Turns)
 	window(&resp)
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// remoteTranscriptArgs is the remote deck's command for a transcript. --after
+// goes before the id: Go's flag parsing stops at the first plain argument, so a
+// flag after it is silently dropped, and the remote answered every poll with
+// the whole conversation. The phone appended that to what it held, saw more
+// turns than the total, took it for a /clear and reloaded, every few seconds.
+func remoteTranscriptArgs(remoteID, afterIndex string) []string {
+	if afterIndex == "" {
+		return []string{"mobile-transcript", remoteID}
+	}
+	return []string{"mobile-transcript", "--after", afterIndex, remoteID}
 }
 
 // sendToRemoteSession hands a message to the deck that owns the session.
