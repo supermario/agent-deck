@@ -9,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/asheshgoplani/agent-deck/internal/menudata"
+	"github.com/asheshgoplani/agent-deck/internal/powersave"
 	"github.com/asheshgoplani/agent-deck/internal/session"
 	"github.com/asheshgoplani/agent-deck/internal/statedb"
 	"github.com/asheshgoplani/agent-deck/internal/tmux"
@@ -196,7 +197,7 @@ func (h *Home) reconcileLivePipes() {
 // livePipeReconciler periodically reconciles live pipes. The tick interval
 // doubles as the focus debounce. Runs until h.ctx is cancelled (TUI exit).
 func (h *Home) livePipeReconciler() {
-	ticker := time.NewTicker(livePipeReconcileInterval)
+	ticker := powersave.NewTicker(livePipeReconcileInterval, 5*time.Second)
 	defer ticker.Stop()
 	for {
 		select {
@@ -750,7 +751,7 @@ func (h *Home) statusWorkerLoop(base time.Duration, sweep func(), process func(s
 			// Self-triggered update - runs even when TUI is paused
 			sweepStart := time.Now()
 			sweep()
-			timer.Reset(nextStatusInterval(time.Since(sweepStart), base, maxStatusInterval))
+			timer.Reset(powersave.Interval(nextStatusInterval(time.Since(sweepStart), base, maxStatusInterval), maxStatusInterval))
 			// Coalesce a queued immediate request after full sweep.
 			select {
 			case <-h.statusTrigger:
