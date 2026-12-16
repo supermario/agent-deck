@@ -399,9 +399,19 @@ func pickInitialPreviewTarget(instances []*session.Instance, initialSelect, pend
 // every second on macOS) stops.
 func (h *Home) SetHeadless(v bool) {
 	h.headless = v
-	if v && h.themeWatcher != nil {
+	if !v {
+		return
+	}
+	if h.themeWatcher != nil {
 		h.themeWatcher.Close()
 		h.themeWatcher = nil
+	}
+	// Nor does it refresh session statuses (it holds no sessions until a
+	// mutation), so it must not count as a live TUI: notify-daemon leaves
+	// statuses to one, and with no real TUI open nobody would update them.
+	// Heartbeat only updates an existing row, so this lasts.
+	if db := statedb.GetGlobal(); db != nil {
+		_ = db.UnregisterInstance()
 	}
 }
 
