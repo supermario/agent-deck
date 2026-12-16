@@ -77,6 +77,7 @@ type TransitionDaemon struct {
 	deskRunCommand     func(argv []string, payload []byte) (desknotify.CommandResult, error)
 
 	hookWatcher *StatusFileWatcher
+	hookWake    *hookWake // ends a powersave wait early
 
 	storages map[string]*Storage
 
@@ -345,16 +346,14 @@ func (d *TransitionDaemon) Run(ctx context.Context) error {
 	}
 
 	for {
-		select {
-		case <-ctx.Done():
+		if !d.waitNextPass(ctx, interval) {
 			return nil
-		case <-time.After(interval):
-			d.maybeStartInitialRecallBackfill(ctx)
-			interval = d.SyncOnce(ctx)
-			d.tickRemoteTalkback(ctx)
-			if interval <= 0 {
-				interval = notifyPollSlow
-			}
+		}
+		d.maybeStartInitialRecallBackfill(ctx)
+		interval = d.SyncOnce(ctx)
+		d.tickRemoteTalkback(ctx)
+		if interval <= 0 {
+			interval = notifyPollSlow
 		}
 	}
 }
@@ -1694,7 +1693,8 @@ func (d *TransitionDaemon) ensureHookWatcher() {
 	if d.hookWatcher != nil {
 		return
 	}
-	watcher, err := NewStatusFileWatcher(nil)
+	d.hookWake = newHookWake()
+	watcher, err := NewStatusFileWatcher(d.hookWake.fire)
 	if err != nil {
 		return
 	}

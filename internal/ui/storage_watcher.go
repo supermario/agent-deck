@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/asheshgoplani/agent-deck/internal/logging"
+	"github.com/asheshgoplani/agent-deck/internal/powersave"
 	"github.com/asheshgoplani/agent-deck/internal/statedb"
 )
 
@@ -86,7 +87,7 @@ func NewStorageWatcher(db *statedb.StateDB) (*StorageWatcher, error) {
 }
 func (sw *StorageWatcher) Start() { go sw.pollLoop() }
 func (sw *StorageWatcher) pollLoop() {
-	ticker := time.NewTicker(pollInterval)
+	ticker := powersave.NewTicker(pollInterval, 10*time.Second)
 	defer ticker.Stop()
 	for {
 		select {

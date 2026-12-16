@@ -8,12 +8,17 @@ import (
 	"os"
 	"sync/atomic"
 	"time"
+
+	"github.com/asheshgoplani/agent-deck/internal/powersave"
 )
 
 // pollInterval is how often a Subscription checks the active segment for
 // newly appended frames once it has caught up. Short enough that `events
 // follow` feels live; long enough not to busy-loop.
 const pollInterval = 15 * time.Millisecond
+
+// pollIntervalSaving is that interval while powersave is on.
+const pollIntervalSaving = 500 * time.Millisecond
 
 // subscribeActiveHook is a test seam called between a poll's segment
 // listing and its read of the active file. nil in production.
@@ -217,7 +222,7 @@ func (s *Subscription) run(parent context.Context, b *Bus, after Cursor) {
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(pollInterval):
+			case <-time.After(powersave.Interval(pollInterval, pollIntervalSaving)):
 			}
 			if len(segs) == 0 || !segs[len(segs)-1].unchangedAtEOF(activeOffset) {
 				break

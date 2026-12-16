@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/asheshgoplani/agent-deck/internal/logging"
+	"github.com/asheshgoplani/agent-deck/internal/powersave"
 	"github.com/asheshgoplani/agent-deck/internal/session"
 	"github.com/asheshgoplani/agent-deck/internal/tmux"
 )
@@ -612,7 +613,8 @@ func (o *overlayPusher) resetHash() {
 // status transitions. Stops when ctx is cancelled.
 func (o *overlayPusher) startPeriodicPush(ctx context.Context, interval time.Duration) {
 	go func() {
-		ticker := time.NewTicker(interval)
+		// Nobody sees the overlay with the lid closed; a hook still pushes.
+		ticker := powersave.NewTicker(interval, 30*time.Second)
 		defer ticker.Stop()
 		for {
 			select {

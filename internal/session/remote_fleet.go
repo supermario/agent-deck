@@ -5,6 +5,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/asheshgoplani/agent-deck/internal/powersave"
 )
 
 const (
@@ -105,7 +107,7 @@ func (s *RemoteFleetScanner) run(ctx context.Context) {
 	if refresh <= 0 {
 		refresh = defaultRemoteFleetRefresh
 	}
-	ticker := time.NewTicker(refresh)
+	ticker := powersave.NewTicker(refresh, 30*time.Second)
 	defer ticker.Stop()
 	for {
 		select {

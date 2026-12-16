@@ -395,7 +395,15 @@ func pickInitialPreviewTarget(instances []*session.Instance, initialSelect, pend
 // SetHeadless marks this Home as backing a headless (`web --no-tui`) server.
 // In headless mode no bubbletea loop runs, so the WebMutator must hydrate the
 // in-memory registry from storage on each mutation (#1397).
-func (h *Home) SetHeadless(v bool) { h.headless = v }
+// Nothing is drawn either, so the dark-mode watcher (a `defaults` process
+// every second on macOS) stops.
+func (h *Home) SetHeadless(v bool) {
+	h.headless = v
+	if v && h.themeWatcher != nil {
+		h.themeWatcher.Close()
+		h.themeWatcher = nil
+	}
+}
 
 // IsHeadless reports whether this Home backs a headless web server.
 func (h *Home) IsHeadless() bool { return h.headless }
