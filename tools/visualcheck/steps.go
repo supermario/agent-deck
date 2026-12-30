@@ -188,9 +188,16 @@ func stepViewCycle(w *widthRun) error {
 	if err := w.send("t", "t"); err != nil { // restore normal list order
 		return err
 	}
+	// Fork: the cycle has a fourth view, "by last active", one more t on.
+	if err := waitScreen(w, 5*time.Second, "By last active"); err != nil {
+		return err
+	}
+	if err := w.send("t"); err != nil {
+		return err
+	}
 	return w.waitFor(func() (bool, error) {
 		pane, err := w.pane()
-		return err == nil && !strings.Contains(pane, "idle / done") && !strings.Contains(pane, "empty groups"), err
+		return err == nil && !strings.Contains(pane, "idle / done") && !strings.Contains(pane, "empty groups") && !strings.Contains(pane, "By last active"), err
 	}, 5*time.Second)
 }
 
