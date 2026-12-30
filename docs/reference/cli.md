@@ -94,6 +94,8 @@ For task-oriented examples see the [CLI guide](../../skills/agent-deck/reference
     - [`mcp server stop`](#agent-deck-mcp-server-stop)
 - [`mcp-proxy`](#agent-deck-mcp-proxy)
 - [`migrate-paths`](#agent-deck-migrate-paths)
+- [`mobile-sessions`](#agent-deck-mobile-sessions)
+- [`mobile-transcript`](#agent-deck-mobile-transcript)
 - [`msg`](#agent-deck-msg)
 - [`mv`](#agent-deck-mv)
 - [`needs-me`](#agent-deck-needs-me)
@@ -119,6 +121,7 @@ For task-oriented examples see the [CLI guide](../../skills/agent-deck/reference
   - [`orders resume`](#agent-deck-orders-resume)
   - [`orders rm`](#agent-deck-orders-rm)
   - [`orders tick`](#agent-deck-orders-tick)
+- [`overlay-snapshot`](#agent-deck-overlay-snapshot)
 - [`perf`](#agent-deck-perf)
 - [`pi-hooks`](#agent-deck-pi-hooks)
 - [`plugin`](#agent-deck-plugin)
@@ -208,6 +211,7 @@ For task-oriented examples see the [CLI guide](../../skills/agent-deck/reference
   - [`session restart`](#agent-deck-session-restart)
   - [`session revive`](#agent-deck-session-revive)
   - [`session search`](#agent-deck-session-search)
+  - [`session select`](#agent-deck-session-select)
   - [`session send`](#agent-deck-session-send)
   - [`session send-status`](#agent-deck-session-send-status)
   - [`session set`](#agent-deck-session-set)
@@ -2578,6 +2582,29 @@ Options:
              are reported; XDG-only data is never deleted.
 ```
 
+## agent-deck mobile-sessions
+
+```text
+Usage: agent-deck mobile-sessions [--json]
+
+Print this machine's sessions in the shape the phone client reads,
+including idle seconds, cache TTL, needs-input and priority.
+
+Intended for a controller serving a phone the whole fleet:
+  agent-deck remote add work mario@workbox
+  # the mobile backend then runs this over SSH every few seconds
+```
+
+## agent-deck mobile-transcript
+
+```text
+Usage: agent-deck mobile-transcript <session-id> [--after N]
+
+Print one session's conversation in the shape the phone client reads.
+--after returns only the turns past an index the caller already has,
+which is how a live conversation is followed without refetching it.
+```
+
 ## agent-deck msg
 
 ```text
@@ -2911,6 +2938,19 @@ Usage of orders tick:
     	print JSON
   -source string
     	trigger source the wakes are tagged with (agent-deck triggers) (default "orders")
+```
+
+## agent-deck overlay-snapshot
+
+```text
+Usage: agent-deck overlay-snapshot [--json]
+
+Print this machine's overlay rows (sessions with status, countdown,
+shell/agent counts and PR refs) as JSON.
+
+Intended for a controller pulling this deck into a single overlay:
+  agent-deck remote add work mario@workbox
+  # the controller then runs this over SSH every few seconds
 ```
 
 ## agent-deck perf
@@ -3733,7 +3773,7 @@ Options:
 ## agent-deck remote update
 
 ```text
-Usage: agent-deck remote update [name | --all]
+Usage: agent-deck remote update [name | --all] [--local-binary]
 
 Updates every remote that is older than this controller (v<version>) when no name is given.
 Exit status is 1 when any remote failed.
@@ -3751,6 +3791,14 @@ Options:
         Install or migrate each remote's own update timer instead of updating its binary
   --json
         Output every result as JSON
+  --no-restart-headless
+        With --local-binary, leave the remote's headless processes
+        (remote-agent, web --no-tui) running the previous binary.
+        They are restarted by default; interactive sessions never are.
+  --local-binary
+        Upload this controller's own binary instead of downloading a release.
+        Only to a remote of the same OS/arch, and without any version
+        comparison: this is how a local or fork build reaches a remote.
 ```
 
 ## agent-deck remote-agent
@@ -4046,6 +4094,7 @@ Commands:
   search <query>          Search message content across Claude sessions
   metrics <id>|--all      Per-session eval numbers from the local event journal (--json, --since)
   annotate <id>|--self    Record durable hints/tags (purpose, ticket, why, decision, outcome) for recall
+  select <id|title>       Tell running TUI to switch to a session (via IPC)
   set-parent <id> <parent>  Link session as sub-session of parent
   unset-parent <id>       Remove sub-session link
   update <id> --no-parent          Alias for unset-parent <id>
@@ -4835,6 +4884,8 @@ Options:
     	Restart all active sessions
   -env value
     	Environment variable in KEY=VALUE format for the restarted process (can be repeated)
+  -except string
+    	Comma-separated list of session IDs or titles to skip (use with --all)
   -force
     	Restart even if the session is already healthy and fresh (bypasses issue #30 guard)
   -fresh
@@ -4854,6 +4905,7 @@ Examples:
   agent-deck session restart my-project --env API_URL=https://api.example.com
   agent-deck session restart my-project --env FOO=one --env BAR=two
   agent-deck session restart --all
+  agent-deck session restart --all --except launcher,home
 ```
 
 ## agent-deck session revive
@@ -4910,6 +4962,24 @@ Examples:
   agent-deck session search "database migration" --limit 5
 ```
 
+## agent-deck session select
+
+```text
+Usage: agent-deck session select <id|title>
+
+Tell a running agent-deck TUI to switch to the specified session.
+If the TUI is currently attached to another session, it will
+detach first, then attach to the target session.
+
+This command communicates with the running TUI via a Unix socket.
+If no TUI is running, the command will fail.
+
+Examples:
+  agent-deck session select my-project
+  agent-deck session select abc123
+  agent-deck -p work session select my-project
+```
+
 ## agent-deck session send
 
 ```text
@@ -4946,6 +5016,8 @@ Options:
     	Read the message from a file ('-' for stdin) instead of a positional argument; avoids shell quoting of long prompts
   -message-sha256 string
     	Refuse the send unless the message (trailing newlines trimmed) has this lowercase hex sha256; guards a message read from stdin over a link that can drop mid-upload
+  -no-restart
+    	Fail instead of reviving a session whose process has died
   -no-tag
     	Do not prefix the [agent-deck from:<id>] envelope a send from inside a session gets by default ([send] tag_sends)
   -no-wait
