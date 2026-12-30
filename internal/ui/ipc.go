@@ -14,6 +14,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/asheshgoplani/agent-deck/internal/agentpaths"
 	"github.com/asheshgoplani/agent-deck/internal/session"
 	"github.com/asheshgoplani/agent-deck/internal/tmux"
 )
@@ -43,9 +44,12 @@ func IPCSocketPath(profile string) string {
 	}
 	dir, err := session.GetAgentDeckDir()
 	if err != nil {
-		// Fallback to a reasonable default
-		home, _ := os.UserHomeDir()
-		dir = filepath.Join(home, ".agent-deck")
+		// Fallback to the legacy ~/.agent-deck.
+		if legacy, lerr := agentpaths.LegacyDir(); lerr == nil {
+			dir = legacy
+		} else {
+			dir = os.TempDir()
+		}
 	}
 	return filepath.Join(dir, fmt.Sprintf("tui-%s.sock", profile))
 }

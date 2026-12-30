@@ -111,21 +111,22 @@ func (o *overlayPusher) fetchRemoteOverlay(ctx context.Context, name string, rc 
 	e := o.remotes.entry(name)
 	e.inFlight = false
 	if err != nil {
-		overlayLog.Debug("overlay_remote_fetch_failed",
-			slog.String("remote", name), slog.String("error", err.Error()))
-		// Also say so where a person will actually see it. The structured log
-		// is off on most installs, and a remote that silently contributes
-		// nothing is indistinguishable from one with no sessions. Printed only
-		// when the failure CHANGES, so a host that is simply down does not
-		// write a line every 15 seconds forever.
+		// Logged at Warn only when the failure CHANGES, so a host that is
+		// simply down does not write a line every 15 seconds forever. To the
+		// log file, never stderr: this also runs inside the TUI, where a
+		// stderr line is painted over the screen.
 		if msg := err.Error(); msg != e.lastErr {
 			e.lastErr = msg
-			fmt.Fprintf(os.Stderr, "overlay: remote %s unreachable: %s\n", name, msg)
+			overlayLog.Warn("overlay_remote_unreachable",
+				slog.String("remote", name), slog.String("error", msg))
+		} else {
+			overlayLog.Debug("overlay_remote_fetch_failed",
+				slog.String("remote", name), slog.String("error", msg))
 		}
 		return
 	}
 	if e.lastErr != "" {
-		fmt.Fprintf(os.Stderr, "overlay: remote %s recovered\n", name)
+		overlayLog.Info("overlay_remote_recovered", slog.String("remote", name))
 		e.lastErr = ""
 	}
 	e.sessions = sessions

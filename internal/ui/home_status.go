@@ -414,6 +414,7 @@ func (h *Home) refreshAccountLabels() map[string]string {
 		h.accountLabels.Store(labels)
 		return labels
 	}
+	previous, _ := h.accountLabels.Load().(map[string]string)
 	memo := make(map[string]string)
 	for _, g := range h.groupTree.Groups {
 		if g == nil {
@@ -427,8 +428,17 @@ func (h *Home) refreshAccountLabels() map[string]string {
 			if inst == nil {
 				continue
 			}
-			account := inst.GetAccountThreadSafe()
-			title := inst.GetTitleThreadSafe()
+			// Never wait on the session's lock here (#3639): this runs on
+			// every list rebuild. With no copy free right now, keep the
+			// label it had.
+			fields, ok := h.sessionFields(inst)
+			if !ok {
+				if label := previous[inst.ID]; label != "" {
+					labels[inst.ID] = label
+				}
+				continue
+			}
+			account, title := fields.Account, fields.Title
 			conductor := ""
 			if strings.HasPrefix(title, "conductor-") {
 				conductor = title

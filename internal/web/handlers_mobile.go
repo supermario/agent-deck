@@ -16,6 +16,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -24,6 +25,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/asheshgoplani/agent-deck/internal/logging"
 	"github.com/asheshgoplani/agent-deck/internal/send"
 	"github.com/asheshgoplani/agent-deck/internal/session"
 )
@@ -862,7 +864,11 @@ func (s *Server) handleMobileSend(w http.ResponseWriter, r *http.Request) {
 			ClaudeComposer: session.IsClaudeCompatible(inst.Tool),
 			CodexPrompt:    session.IsCodexCompatible(inst.Tool),
 		})
-		_ = tmuxSess.SendKeysAndEnter(text)
+		// Through the input gate, like every automated write into a pane: it
+		// types only while the tool's composer is the current input surface.
+		if err := session.GatedPane(tmuxSess, inst.Tool).SendKeysAndEnter(text); err != nil {
+			logging.ForComponent(logging.CompWeb).Warn("mobile_send_refused", slog.String("session", logging.SanitizeValue(id)), slog.String("error", err.Error()))
+		}
 	}()
 	// "restarted" lets a client say "waking the session…" instead of guessing
 	// why the reply is slow. Clients that ignore it are unaffected.

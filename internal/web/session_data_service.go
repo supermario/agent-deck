@@ -68,6 +68,9 @@ type SessionDataService struct {
 	// A pane with no output since then can't have changed state, so it waits
 	// for statusQuietRecheck instead of statusRefreshInterval.
 	lastStatusActivity map[string]int64
+	// lastStatusHook is the hook record seen at the previous build: a change
+	// in it makes a session's re-read due at once (hookMoved).
+	lastStatusHook map[string]session.HookStatus
 
 	// loadMu serializes LoadMenuSnapshot, which keeps the loaded sessions
 	// between builds (see loadedReuseFor) and refreshes them in place.
@@ -604,15 +607,28 @@ func (s *SessionDataService) refreshStatuses(instances []*session.Instance) {
 				s.quietStatus.forget(inst.ID)
 				return nil
 			}
-			if quiet && s.quietStatus.reuse(inst, quietKey, now) {
-				return nil
-			}
-			// Fork: past upstream's quiet memo, re-read a session's live status
-			// at most every statusRefreshInterval; hook data above still lands
-			// every build.
-			run, quietRecheck := s.refreshDecision(inst.ID, inst.GetTmuxSession().GetCachedWindowActivity())
-			if !run {
-				return nil
+			// A quiet session (hook waiting/idle, or a shell) is upstream's
+			// memo's: it reuses the verdict until any evidence moves and
+			// re-checks on its own backoff (#3273, #3419).
+			var quietRecheck bool
+			if quiet {
+				if s.quietStatus.reuse(inst, quietKey, now) {
+					return nil
+				}
+				// Fork: a kept session's tmux handle still holds the pane
+				// state it last judged; changed evidence must be captured.
+				if s.quietStatus.keyMoved(inst.ID, quietKey) {
+					inst.GetTmuxSession().MarkStatusCaptureDue()
+				}
+			} else {
+				// Fork: any other session whose pane and hook record have not
+				// moved since its last re-read waits statusRefreshInterval, and
+				// statusQuietRecheck once its pane has stayed still.
+				var run bool
+				run, quietRecheck = s.refreshDecisionFor(inst.ID, inst.GetTmuxSession().GetCachedWindowActivity(), s.hookMoved(inst.ID, hs))
+				if !run {
+					return nil
+				}
 			}
 			before := inst.GetStatusThreadSafe()
 			if quiet && s.quietStatus.prepareUnchangedRecheck(inst, quietKey) {
@@ -677,6 +693,29 @@ func (s *SessionDataService) noteQuietRecheck(id string, before, after session.S
 // refreshDecision is shouldRefreshStatusAt, also saying whether a due re-read
 // is a quiet re-check (pane unchanged since the last one).
 func (s *SessionDataService) refreshDecision(id string, activity int64) (run, quietRecheck bool) {
+	return s.refreshDecisionFor(id, activity, false)
+}
+
+// hookMoved reports whether id's hook record differs from the one seen on the
+// previous call (a record appearing or going counts), and remembers this one.
+func (s *SessionDataService) hookMoved(id string, hs *session.HookStatus) bool {
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+	if s.lastStatusHook == nil {
+		s.lastStatusHook = make(map[string]session.HookStatus)
+	}
+	prev, had := s.lastStatusHook[id]
+	if hs == nil {
+		delete(s.lastStatusHook, id)
+		return had
+	}
+	s.lastStatusHook[id] = *hs
+	return !had || prev != *hs
+}
+
+// refreshDecisionFor is refreshDecision; evidence (a changed hook record)
+// makes the re-read due at once.
+func (s *SessionDataService) refreshDecisionFor(id string, activity int64, evidence bool) (run, quietRecheck bool) {
 	if id == "" {
 		return true, false
 	}
@@ -695,23 +734,28 @@ func (s *SessionDataService) refreshDecision(id string, activity int64) (run, qu
 	}
 	s.logStatusTallyLocked(now)
 	last, seen := s.lastStatusRefresh[id]
-	if seen {
-		since := now.Sub(last)
-		if since < statusRefreshInterval {
-			s.tallyRecent++
-			return false, false
-		}
-		quiet := activity > 0 && activity == s.lastStatusActivity[id]
-		if quiet && since < quietRecheckFor(id) {
-			s.tallyQuiet++
-			return false, false
-		}
-		quietRecheck = quiet
-		// No activity from tmux's cache (a stopped session, or one on
-		// another socket): nothing says it changed, so a minute, not 15 s.
-		if activity == 0 && since < statusUnknownRecheck {
-			s.tallyQuiet++
-			return false, false
+	if seen && !evidence {
+		// New pane output is evidence too: the status is re-read at once, as
+		// upstream re-checks any pane that moved. Only a pane with nothing
+		// new waits.
+		if moved := activity > 0 && activity != s.lastStatusActivity[id]; !moved {
+			since := now.Sub(last)
+			if since < statusRefreshInterval {
+				s.tallyRecent++
+				return false, false
+			}
+			quiet := activity > 0
+			if quiet && since < quietRecheckFor(id) {
+				s.tallyQuiet++
+				return false, false
+			}
+			quietRecheck = quiet
+			// No activity from tmux's cache (a stopped session, or one on
+			// another socket): nothing says it changed, so a minute, not 15 s.
+			if activity == 0 && since < statusUnknownRecheck {
+				s.tallyQuiet++
+				return false, false
+			}
 		}
 	}
 	if activity <= 0 {

@@ -156,6 +156,16 @@ func (m *quietStatusMemo) reuse(inst *session.Instance, key quietStatusKey, now 
 	return true
 }
 
+// keyMoved reports whether a verdict is remembered for inst under another
+// key: evidence it depended on (hook record, pane title, command, activity)
+// has changed since.
+func (m *quietStatusMemo) keyMoved(id string, key quietStatusKey) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e, ok := m.entries[id]
+	return ok && e.key != key
+}
+
 // prepareUnchangedRecheck inherits the prior quiet probe state onto inst when
 // this is a scheduled forced recheck whose key (hook record, pane activity,
 // title, command, stored status, visit time) has not changed. Because
