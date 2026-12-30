@@ -730,7 +730,7 @@ func (r *SSHRunner) AttachWithShell(sessionID, shellMode string) error {
 		done(true)
 		return err
 	}
-	err = runRemoteAttach(cmd, transport, r.imagePaste(sessionID))
+	err = runRemoteAttachAs(cmd, transport, r.name, r.imagePaste(sessionID))
 	done(err != nil)
 	return err
 }
@@ -767,7 +767,7 @@ func (r *SSHRunner) attachInteractive(args ...string) error {
 	if err != nil {
 		return err
 	}
-	return runRemoteAttach(cmd, transport, nil)
+	return runRemoteAttachAs(cmd, transport, r.name, nil)
 }
 
 // moshServerProbeTimeout bounds the pre-attach check that the remote can
@@ -817,6 +817,12 @@ func (r *SSHRunner) remoteHasMoshServer() bool {
 // runRemoteAttach runs an interactive transport command (ssh or mosh) in a
 // local PTY until it exits or the user detaches.
 func runRemoteAttach(cmd *exec.Cmd, transport string, paste *remoteImagePaste) error {
+	return runRemoteAttachAs(cmd, transport, "", paste)
+}
+
+// runRemoteAttachAs is runRemoteAttach for the remote named remote: the
+// titles it sets name it ("<remote>: [project] name"; remote_title_host.go).
+func runRemoteAttachAs(cmd *exec.Cmd, transport, remote string, paste *remoteImagePaste) error {
 	// Save original terminal state and set raw mode before the transport
 	// starts. Bubble Tea hands the terminal over in cooked mode, where IXON
 	// makes the tty swallow Ctrl+Q (0x11 is START) before any reader sees it;
@@ -895,7 +901,7 @@ func runRemoteAttach(cmd *exec.Cmd, transport string, paste *remoteImagePaste) e
 	detachCh := make(chan struct{})
 	input := sshAttachInput{writer: ptmx}
 	outputDone := make(chan struct{})
-	output := &attachOutput{w: os.Stdout, bracketed: &bracketedPasteTracker{}}
+	output := &attachOutput{w: os.Stdout, bracketed: &bracketedPasteTracker{}, title: newRemoteTitleHost(remote)}
 	if paste != nil {
 		paste.write = func(p []byte) error { _, err := ptmx.Write(p); return err }
 		paste.bracketed = output.bracketed.enabled
@@ -1077,6 +1083,8 @@ type attachOutput struct {
 	// bracketed follows the remote program's bracketed-paste mode (an image
 	// path typed by a Ctrl+V paste is wrapped like a paste when it is on).
 	bracketed *bracketedPasteTracker
+	// title puts the remote's name in the titles it sets (nil: unchanged).
+	title *remoteTitleHost
 
 	// hold is how long a notice or an alert stays (0: attachNoticeHold).
 	hold time.Duration
@@ -1113,6 +1121,12 @@ func (o *attachOutput) Write(p []byte) (int, error) {
 		o.bracketed.observe(p)
 	}
 	if o.discarded {
+		return len(p), nil
+	}
+	if o.title != nil {
+		if _, err := o.w.Write(o.title.rewrite(p)); err != nil {
+			return 0, err
+		}
 		return len(p), nil
 	}
 	return o.w.Write(p)
