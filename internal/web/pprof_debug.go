@@ -7,9 +7,10 @@ package web
 
 import (
 	"net/http"
-	_ "net/http/pprof" // registers /debug/pprof on http.DefaultServeMux
+	_ "net/http/pprof" // #nosec G108 -- served only when AGENTDECK_PPROF names a loopback address
 	"os"
 	"strings"
+	"time"
 )
 
 func init() {
@@ -17,5 +18,6 @@ func init() {
 	if addr == "" || !(strings.HasPrefix(addr, "127.0.0.1:") || strings.HasPrefix(addr, "localhost:")) {
 		return
 	}
-	go func() { _ = http.ListenAndServe(addr, nil) }()
+	srv := &http.Server{Addr: addr, ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = srv.ListenAndServe() }()
 }

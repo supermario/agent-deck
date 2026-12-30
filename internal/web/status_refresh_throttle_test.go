@@ -61,7 +61,9 @@ func TestShouldRefreshStatus_ManyBuildsReadEachSessionOnce(t *testing.T) {
 // A session with no id has no schedule to key off, so it must never be skipped.
 func TestShouldRefreshStatus_EmptyIDAlwaysReads(t *testing.T) {
 	svc := NewSessionDataService("test")
-	if !svc.shouldRefreshStatus("") || !svc.shouldRefreshStatus("") {
+	first := svc.shouldRefreshStatus("")
+	second := svc.shouldRefreshStatus("")
+	if !first || !second {
 		t.Error("a session with no id must never be throttled out of a status read")
 	}
 }

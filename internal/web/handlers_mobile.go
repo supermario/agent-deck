@@ -507,12 +507,8 @@ func parseTranscriptFrom(path string, start int64, tool string, meta *transcript
 	return turns, offset
 }
 
-func parseTurnLineForTool(line []byte, tool string) (mobileTurn, bool) {
-	return parseTurnLineKind(line, session.IsCodexCompatible(tool))
-}
-
-// parseTurnLineKind is parseTurnLineForTool with the tool already resolved,
-// for loops over many lines of one transcript.
+// parseTurnLineKind parses one transcript line, the tool already resolved
+// (session.IsCodexCompatible), for loops over many lines of one transcript.
 func parseTurnLineKind(line []byte, codex bool) (mobileTurn, bool) {
 	if codex {
 		return parseCodexTurnLine(line)

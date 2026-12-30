@@ -39,6 +39,8 @@ func (r *SSHRunner) RunShell(ctx context.Context, command string) ([]byte, error
 	// Resolve (and create) the per-user ControlPath dir the base args use.
 	_ = sshcontrol.Dir()
 
+	// #nosec G204 -- fixed binary; the host was validated above and the
+	// remote command is one discrete argv element (no local shell).
 	cmd := exec.CommandContext(ctx, "ssh", r.sshBaseArgs(command)...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

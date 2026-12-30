@@ -46,6 +46,8 @@ func handleSessionSelect(profile string, args []string) {
 	effectiveProfile := session.GetEffectiveProfile(profile)
 	socketPath := ui.IPCSocketPath(effectiveProfile)
 
+	// #nosec G704 -- a unix socket under this user's own agent-deck dir, named
+	// from the resolved profile; no network address is involved.
 	conn, err := net.Dial("unix", socketPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: cannot connect to running TUI (socket %s): %v\n", socketPath, err)

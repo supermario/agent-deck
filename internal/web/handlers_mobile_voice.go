@@ -273,6 +273,7 @@ func (s *Server) handleMobileVoiceAudio(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// #nosec G704 -- fixed loopback voice server; f matched voiceFileRe above.
 	resp, err := voiceHTTPClient.Get(voiceServerBase + "/generated/" + f)
 	if err != nil {
 		writeMobileError(w, http.StatusBadGateway, "voice server unavailable")
