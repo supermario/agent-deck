@@ -1,6 +1,7 @@
 package send
 
 import (
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -65,12 +66,37 @@ func composerMarkerBody(line string) (string, bool) {
 // `\e[38;5;8m` instead of `\e[2m`, defeating a dim-only check.
 type sgrState struct {
 	dim     bool // SGR 2 (faint)
-	grey    bool // bright-black foreground: SGR 90 or 38;5;8
+	grey    bool // grey foreground: SGR 90, or a 256-colour grey (greyIndex)
 	inverse bool // SGR 7: the cell Claude paints its cursor on
 }
 
+// greyIndex reports whether a 256-colour palette index is one of the greys
+// Claude paints a placeholder in: bright black (8), or the xterm greyscale
+// ramp (232-255), whose 244/246/239/240 are the tones Claude uses for dim
+// chrome and, on a 2026-12 build, for the prompt suggestion itself.
+//
+// Issue #1777 took "256-colour grey" to mean index 8 alone. A fleet whose
+// ghost arrived as `\e[38;5;240m` therefore read as an operator draft: every
+// automated send to an idle session showing one was refused with
+// composer_draft, which on 30 Dec 2026 silently swallowed four habitat board
+// relays into sessions that were working perfectly.
+//
+// The 6x6x6 cube (16-231) is deliberately left out even where it is neutral:
+// 231 is the bright white Claude submits history in, and the cube's other
+// neutrals are not tones it writes placeholders in. Composer INPUT carries no
+// explicit foreground at all - Claude leaves it on the default (SGR 39) - so
+// an explicit greyscale foreground across a whole composer body is placeholder
+// styling, never typed text.
+func greyIndex(param string) bool {
+	n, err := strconv.Atoi(param)
+	if err != nil {
+		return false
+	}
+	return n == 8 || (n >= 232 && n <= 255)
+}
+
 // suggestionStyled reports whether a cell in this state is placeholder
-// (suggestion) styled: dim or bright-black grey.
+// (suggestion) styled: dim or grey.
 func (st sgrState) suggestionStyled() bool { return st.dim || st.grey }
 
 // applySGR folds one SGR parameter list into the running suggestion-rendering
@@ -97,7 +123,7 @@ func applySGR(params string, st *sgrState) {
 				switch strings.TrimSpace(parts[i+1]) {
 				case "5":
 					if p == "38" {
-						st.grey = i+2 < len(parts) && strings.TrimSpace(parts[i+2]) == "8"
+						st.grey = i+2 < len(parts) && greyIndex(strings.TrimSpace(parts[i+2]))
 					}
 					i += 2 // 5;n
 				case "2":

@@ -264,3 +264,77 @@ func TestGuardComposerDraft_ReconfirmStillPreservesRealDraft(t *testing.T) {
 		t.Fatalf("real draft must remain untouched: %+v, interrupts=%d", res, target.ctrlCCalls)
 	}
 }
+
+// ---------------------------------------------------------------------------
+// The greyscale-ramp gap. Issue #1777 read "256-colour grey" as index 8 alone,
+// so a ghost painted in the xterm greyscale ramp still read as an operator
+// draft. The composer line below is VERBATIM from `tmux capture-pane -p -e` on
+// habitat-task-536 (Claude Code 2.1.x, agent-deck v1.16.48) on 2026-12-30,
+// where that misreading refused four board relays as composer_draft while the
+// sessions were idle and healthy. Keep it byte-exact.
+// ---------------------------------------------------------------------------
+
+const fixtureGrey240Composer = "\x1b[39m❯ \x1b[38;5;240mpost the outcome comment once CI passes\x1b[39m"
+
+func TestComposerBodyIsSuggestion_GreyscaleRampIsDetected(t *testing.T) {
+	if !ComposerBodyIsSuggestion(pane(fixtureGrey240Composer)) {
+		t.Fatal("38;5;240 (xterm greyscale ramp) suggestion must be detected as a suggestion")
+	}
+}
+
+// A suggestion in the ramp must leave the composer readable as EMPTY: this is
+// the verdict the send gate acts on, and reading it as a draft is what lost
+// the relays.
+func TestClaudeComposerReady_GreyscaleRampGhostIsReady(t *testing.T) {
+	res := ClaudeComposerReady(pane(fixtureGrey240Composer))
+	if !res.Ready {
+		t.Fatalf("a ramp-grey ghost must leave the composer ready, got code %q draftLen %d", res.Code, res.DraftLen)
+	}
+	if !res.Ghost {
+		t.Fatal("a ramp-grey ghost must be reported as a ghost, so no accept key or bare Enter is pressed")
+	}
+}
+
+func TestComposerDraft_GreyscaleRampGhostYieldsNoDraft(t *testing.T) {
+	draft, visible := ComposerDraft(pane(fixtureGrey240Composer), stripANSI)
+	if !visible {
+		t.Fatal("expected the composer to be visible")
+	}
+	if draft != "" {
+		t.Fatalf("a ramp-grey suggestion must yield an empty draft, got %q", draft)
+	}
+}
+
+// Both ends of the ramp are grey; the 6x6x6 cube is not, however neutral an
+// index in it happens to be. 231 (bright white, submitted history) is covered
+// separately; 145 and 59 are the cube's mid neutrals, and 16 its black.
+func TestGreyIndex_RampOnlyNotTheCube(t *testing.T) {
+	for _, grey := range []string{"8", "232", "240", "244", "246", "255"} {
+		if !greyIndex(grey) {
+			t.Fatalf("256-colour index %s must read as grey", grey)
+		}
+	}
+	for _, notGrey := range []string{"0", "7", "9", "16", "59", "145", "188", "231", "", "x", "-1", "256"} {
+		if greyIndex(notGrey) {
+			t.Fatalf("256-colour index %q must NOT read as grey", notGrey)
+		}
+	}
+}
+
+// Over-widening grey is the dangerous direction: it would let automation type
+// over a real draft. A composer body in a cube colour stays a draft.
+func TestComposerBodyIsSuggestion_CubeNeutralIsNotASuggestion(t *testing.T) {
+	line := "\x1b[39m❯ \x1b[38;5;145mgrey-ish cube colour but genuinely typed"
+	if ComposerBodyIsSuggestion(pane(line)) {
+		t.Fatal("38;5;145 is a cube colour, not the suggestion grey")
+	}
+}
+
+// A greyscale foreground reset to the default before the body means the body
+// is real input (the #1777 reset case, for the ramp).
+func TestComposerBodyIsSuggestion_RampResetBeforeBodyIsNotASuggestion(t *testing.T) {
+	line := "\x1b[38;5;240m❯ \x1b[39mreal typed text after a ramp-grey marker"
+	if ComposerBodyIsSuggestion(pane(line)) {
+		t.Fatal("SGR 39 resets the foreground; body must read as real input")
+	}
+}
