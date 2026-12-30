@@ -1088,56 +1088,29 @@ func archivedAtUnix(t time.Time) int64 {
 // in a pre-fetch/commit window. A row saved as "running" clears both, the same
 // rule as writeStatusSQL.
 //
-// Trailing parameters after pin: status, id, status, id.
+// Trailing parameters after pin: status, id, status, id, id, id.
 //
-// Fork: a true upsert, NOT INSERT OR REPLACE. REPLACE deletes the row and
-// inserts a fresh one, which resets every column absent from this list to its
-// default. Columns written by targeted single-column UPDATEs live outside this
-// list on purpose (priority, last_sent_at), and REPLACE silently wiped them on
-// every ordinary save: a new session or a status change was enough to erase a
-// user's whole manual ordering. The seen-mark carry-over above is unchanged:
-// the VALUES subqueries still read the stored mark, and the update copies the
-// computed value across.
+// Fork: priority and last_sent_at are written only by targeted single-column
+// UPDATEs, so REPLACE reset them on every ordinary save (a new session or a
+// status change was enough to erase a user's whole manual ordering). They are
+// carried over the same way as the seen mark. This stays INSERT OR REPLACE
+// rather than an upsert: the status_changes and status_history triggers
+// INSERT OR REPLACE inside, and an upsert's conflict handling overrides
+// theirs, failing every save that changes a status.
 const upsertInstanceSQL = `
-		INSERT INTO instances (
+		INSERT OR REPLACE INTO instances (
 			id, title, project_path, group_path, sort_order,
 			command, wrapper, tool, status, tmux_session, tmux_socket_name,
 			created_at, last_accessed,
 			parent_session_id, is_conductor, no_transition_notify,
 			worktree_path, worktree_repo, worktree_branch, account,
 			archived_at, tool_data, title_locked, auto_name, auto_name_description, pin,
-			acknowledged, acknowledged_at
+			acknowledged, acknowledged_at, last_sent_at, priority
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 			CASE WHEN ? = 'running' THEN 0 ELSE COALESCE((SELECT acknowledged FROM instances WHERE id = ?), 0) END,
-			CASE WHEN ? = 'running' THEN 0 ELSE COALESCE((SELECT acknowledged_at FROM instances WHERE id = ?), 0) END)
-		ON CONFLICT(id) DO UPDATE SET
-			title = excluded.title,
-			project_path = excluded.project_path,
-			group_path = excluded.group_path,
-			sort_order = excluded.sort_order,
-			command = excluded.command,
-			wrapper = excluded.wrapper,
-			tool = excluded.tool,
-			status = excluded.status,
-			tmux_session = excluded.tmux_session,
-			tmux_socket_name = excluded.tmux_socket_name,
-			created_at = excluded.created_at,
-			last_accessed = excluded.last_accessed,
-			parent_session_id = excluded.parent_session_id,
-			is_conductor = excluded.is_conductor,
-			no_transition_notify = excluded.no_transition_notify,
-			worktree_path = excluded.worktree_path,
-			worktree_repo = excluded.worktree_repo,
-			worktree_branch = excluded.worktree_branch,
-			account = excluded.account,
-			archived_at = excluded.archived_at,
-			tool_data = excluded.tool_data,
-			title_locked = excluded.title_locked,
-			auto_name = excluded.auto_name,
-			auto_name_description = excluded.auto_name_description,
-			pin = excluded.pin,
-			acknowledged = excluded.acknowledged,
-			acknowledged_at = excluded.acknowledged_at
+			CASE WHEN ? = 'running' THEN 0 ELSE COALESCE((SELECT acknowledged_at FROM instances WHERE id = ?), 0) END,
+			COALESCE((SELECT last_sent_at FROM instances WHERE id = ?), 0),
+			COALESCE((SELECT priority FROM instances WHERE id = ?), 0))
 	`
 
 // SaveInstance inserts or replaces a single instance.
@@ -1200,7 +1173,7 @@ func (s *StateDB) SaveInstance(inst *InstanceRow) error {
 		inst.ParentSessionID, isConductorInt, noTransitionNotifyInt,
 		inst.WorktreePath, inst.WorktreeRepo, inst.WorktreeBranch, inst.Account,
 		archivedAtUnix(inst.ArchivedAt), string(toolData), titleLockedInt, autoNameInt, autoNameDescription, inst.Pin,
-		inst.Status, inst.ID, inst.Status, inst.ID,
+		inst.Status, inst.ID, inst.Status, inst.ID, inst.ID, inst.ID,
 	); err != nil {
 		return err
 	}
@@ -1422,7 +1395,7 @@ func (s *StateDB) saveInstancesOnce(insts []*InstanceRow, sweep bool) error {
 			inst.ParentSessionID, isConductorInt, noTransitionNotifyInt,
 			inst.WorktreePath, inst.WorktreeRepo, inst.WorktreeBranch, inst.Account,
 			archivedAtUnix(inst.ArchivedAt), string(toolData), titleLockedInt, autoNameInt, autoNameDescription, inst.Pin,
-			inst.Status, inst.ID, inst.Status, inst.ID,
+			inst.Status, inst.ID, inst.Status, inst.ID, inst.ID, inst.ID,
 		); err != nil {
 			return err
 		}
