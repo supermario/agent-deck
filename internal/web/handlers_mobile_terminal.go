@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/asheshgoplani/agent-deck/internal/menudata"
 	"github.com/gorilla/websocket"
 )
 
@@ -51,15 +52,14 @@ func (s *Server) handleMobileTerminal(w http.ResponseWriter, r *http.Request) {
 
 	id := r.PathValue("id")
 
-	// Resolve the tmux session/socket from the menu snapshot (same source the
-	// web terminal uses), so the capture targets exactly this session's pane.
-	snapshot, err := s.menuData.LoadMenuSnapshot()
+	// Resolve the tmux session/socket the way the web terminal does (storage,
+	// not the menu refresh), so the capture targets exactly this session's pane.
+	menuSession, _, err := menudata.ResolveMenuSession(s.menuData, id)
 	if err != nil {
 		writeMobileError(w, http.StatusInternalServerError, "failed to load session")
 		return
 	}
-	menuSession, found := snapshotSessionByID(snapshot, id)
-	if !found {
+	if menuSession == nil {
 		writeMobileError(w, http.StatusNotFound, "session not found")
 		return
 	}
