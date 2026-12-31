@@ -72,6 +72,19 @@ func applyMobileWindow(resp *mobileTranscriptResponse, afterIndex, before, tailU
 	resp.Offset = start
 }
 
+// capMobileWindow trims a windowed response to its last maxTurns turns, so a
+// few tool-heavy exchanges (hundreds of assistant records) still open on a
+// handful of messages. The phone asks for the rest by Offset as it scrolls
+// up. A delta, an unwindowed response, or maxTurns <= 0 is left alone.
+func capMobileWindow(resp *mobileTranscriptResponse, afterIndex, tailUsers, maxTurns int) {
+	if afterIndex > 0 || tailUsers <= 0 || maxTurns <= 0 || len(resp.Turns) <= maxTurns {
+		return
+	}
+	cut := len(resp.Turns) - maxTurns
+	resp.Turns = resp.Turns[cut:]
+	resp.Offset += cut
+}
+
 // mobileActivity says what the agent is doing right now, for the phone's
 // "working" strip: the hook status (authoritative for running or waiting)
 // plus the transcript's last record (which tool, or still thinking).

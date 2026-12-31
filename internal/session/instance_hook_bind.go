@@ -1093,6 +1093,13 @@ func (i *Instance) RefreshLiveSessionIDs() {
 			i.noteClaudeSessionIDFromOwnPane()
 			i.ClaudeDetectedAt = time.Now()
 		}
+		// A conversation the pane parked in a background job lives on under
+		// the job's session id (claude_parked.go); the pane env still names
+		// the pre-park one.
+		if id := parkedClaudeSessionID(i.claudeReaderConfigDirs(), i.tmuxSession.Name); id != "" && id != i.ClaudeSessionID {
+			i.ClaudeSessionID = id
+			i.ClaudeDetectedAt = time.Now()
+		}
 	}
 	if i.Tool == "gemini" {
 		i.syncGeminiSessionFromTmux()

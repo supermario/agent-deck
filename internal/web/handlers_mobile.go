@@ -355,10 +355,13 @@ func (s *Server) handleMobileTranscript(w http.ResponseWriter, r *http.Request) 
 	afterIndexParam := r.URL.Query().Get("afterIndex")
 	// tailUsers and before ask for a window (see mobile_window.go). Applied
 	// here, after the remote hop, so a remote on any build is windowed too.
+	// maxTurns caps the window's size in turns (capMobileWindow).
 	tailUsers := queryInt(r, "tailUsers")
 	before := queryInt(r, "before")
+	maxTurns := queryInt(r, "maxTurns")
 	window := func(resp *mobileTranscriptResponse) {
 		applyMobileWindow(resp, queryInt(r, "afterIndex"), before, tailUsers)
+		capMobileWindow(resp, queryInt(r, "afterIndex"), tailUsers, maxTurns)
 	}
 
 	// A session on another machine: ask that machine for the same response it

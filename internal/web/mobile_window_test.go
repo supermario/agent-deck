@@ -60,3 +60,29 @@ func TestAttentionConductorsAreNeverPushed(t *testing.T) {
 		t.Error("an ordinary session should still push")
 	}
 }
+
+func TestCapMobileWindow(t *testing.T) {
+	all := turnsOf("user", "assistant", "assistant", "assistant", "assistant", "user", "assistant")
+	resp := mobileTranscriptResponse{Turns: all, Total: len(all)}
+	applyMobileWindow(&resp, 0, 0, 2)
+	capMobileWindow(&resp, 0, 2, 3)
+	if resp.Offset != 4 || len(resp.Turns) != 3 {
+		t.Fatalf("cap 3: offset %d len %d, want 4 and 3", resp.Offset, len(resp.Turns))
+	}
+
+	// Scrolling up: the cap keeps the turns just before `before`.
+	resp = mobileTranscriptResponse{Turns: all, Total: len(all)}
+	applyMobileWindow(&resp, 0, 4, 2)
+	capMobileWindow(&resp, 0, 2, 2)
+	if resp.Offset != 2 || len(resp.Turns) != 2 {
+		t.Fatalf("before 4 cap 2: offset %d len %d, want 2 and 2", resp.Offset, len(resp.Turns))
+	}
+
+	// No cap asked, or a delta: untouched.
+	resp = mobileTranscriptResponse{Turns: all, Total: len(all)}
+	capMobileWindow(&resp, 0, 2, 0)
+	capMobileWindow(&resp, 3, 2, 1)
+	if resp.Offset != 0 || len(resp.Turns) != len(all) {
+		t.Fatalf("uncapped response changed")
+	}
+}
