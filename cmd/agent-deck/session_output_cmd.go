@@ -107,6 +107,8 @@ func handleSessionOutput(profile string, args []string) {
 			session.NoteClaudeSessionIDFromOwnPane(inst)
 			inst.ClaudeDetectedAt = time.Now()
 		}
+		// The conversation may have moved on to a background job (#2683).
+		inst.FollowClaudeContinuedIn()
 	}
 
 	// #1101: --pane short-circuits the transcript path and returns the live

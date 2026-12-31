@@ -253,6 +253,8 @@ func handleSessionShow(profile string, args []string) {
 		jsonData["antigravity_session_id"] = inst.AntigravitySessionID
 	}
 	if session.IsClaudeCompatible(inst.Tool) {
+		// The conversation may have moved on to a background job (#2683).
+		inst.FollowClaudeContinuedIn()
 		jsonData["claude_session_id"] = inst.ClaudeSessionID
 		jsonData["can_restart"] = inst.CanRestart()
 

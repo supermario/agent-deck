@@ -746,6 +746,12 @@ func (d *TransitionDaemon) syncProfile(profile string) time.Duration {
 	confirmedLinks := d.confirmedClaudeLinks[profile]
 	for _, inst := range instances {
 		byID[inst.ID] = inst
+		// A live Claude whose conversation moved to the background supervisor
+		// (#2683) is rebound here, durably, so nothing keeps reading the
+		// stalled predecessor. Memoized per transcript size and mtime.
+		if IsClaudeCompatible(inst.Tool) && isLiveSessionStatus(inst.Status) {
+			inst.FollowClaudeContinuedIn()
+		}
 		if HookStatusTool(inst.Tool) {
 			// A record from a Codex subagent or helper thread is not this
 			// pane's turn edge: using it emitted running -> waiting every time

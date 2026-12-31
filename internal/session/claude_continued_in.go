@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/asheshgoplani/agent-deck/internal/logging"
@@ -120,6 +121,30 @@ func (i *Instance) followClaudeContinuedIn() {
 		slog.String("claude_session_id", logging.SanitizeValue(cur)))
 }
 
+// FollowClaudeContinuedIn rebinds the instance to the newest successor of its
+// conversation (followClaudeContinuedIn) and makes it durable: the pane env
+// and SQLite, so every later reader (the CLI, the web and phone, the status
+// and events feeds) gets the live id. The caller must not hold i.mu.
+func (i *Instance) FollowClaudeContinuedIn() {
+	if i == nil || !IsClaudeCompatible(i.Tool) {
+		return
+	}
+	i.followClaudeContinuedIn()
+}
+
+// continuedInMemo remembers each transcript's successor by size and mtime, so
+// a sweep over every live session re-reads a tail only when it changed.
+type continuedInMemoEntry struct {
+	size  int64
+	mtime time.Time
+	next  string
+}
+
+var (
+	continuedInMemoMu sync.Mutex
+	continuedInMemo   = map[string]continuedInMemoEntry{}
+)
+
 // validClaudeSessionIDForPath reports whether id is a bare Claude session
 // UUID that is safe to use as a transcript file name: no separators, no "..".
 func validClaudeSessionIDForPath(id string) bool {
@@ -208,6 +233,28 @@ func continuedInSuccessor(root, path string) string {
 	if root == "" || strings.Contains(path, "..") || !strings.HasPrefix(path, root+string(filepath.Separator)) {
 		return ""
 	}
+	st, err := os.Stat(path)
+	if err != nil {
+		return ""
+	}
+	continuedInMemoMu.Lock()
+	m, ok := continuedInMemo[path]
+	continuedInMemoMu.Unlock()
+	if ok && m.size == st.Size() && m.mtime.Equal(st.ModTime()) {
+		return m.next
+	}
+	next := readContinuedInSuccessor(path)
+	continuedInMemoMu.Lock()
+	if len(continuedInMemo) > 4096 {
+		continuedInMemo = map[string]continuedInMemoEntry{}
+	}
+	continuedInMemo[path] = continuedInMemoEntry{size: st.Size(), mtime: st.ModTime(), next: next}
+	continuedInMemoMu.Unlock()
+	return next
+}
+
+// readContinuedInSuccessor is continuedInSuccessor without the memo.
+func readContinuedInSuccessor(path string) string {
 	f, err := os.Open(path)
 	if err != nil {
 		return ""
